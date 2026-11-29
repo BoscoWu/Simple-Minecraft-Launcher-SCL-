@@ -29,6 +29,7 @@ public final class SettingsPage {
     private TextField windowTitleField;
     private TextField jvmArgsField;
     private TextField gameArgsField;
+    private CheckBox isolateCheck;
     private TextField customInfoField;
     private TextField proxyField;
     private ComboBox<String> isolationCombo;
@@ -214,6 +215,17 @@ public final class SettingsPage {
         gameArgsField = new TextField(config.getString("game_args"));
         gameArgsField.setPromptText("额外传给 Minecraft 的参数");
         advBox.getChildren().add(labeledField("游戏参数", gameArgsField));
+
+        // 版本隔离开关
+        isolateCheck = new CheckBox("版本隔离（每个版本独立的存档 / 模组 / 设置）");
+        String iso = config.getString("isolate_versions");
+        isolateCheck.setSelected(!iso.equalsIgnoreCase("false"));
+        Label isoHint = new Label(
+                "开启后各版本用各自的 game 目录，互不干扰；"
+                + "首次会复制现有存档（占更多磁盘）。关闭则所有版本共用一个目录。");
+        isoHint.setWrapText(true);
+        isoHint.getStyleClass().add("muted");
+        advBox.getChildren().addAll(isolateCheck, isoHint);
 
         page.getChildren().add(sectionCard("高级启动选项", advBox));
 
@@ -492,6 +504,7 @@ public final class SettingsPage {
         config.set("window_title", windowTitleField.getText())
                 .set("jvm_args", jvmArgsField.getText())
                 .set("game_args", gameArgsField.getText())
+                .set("isolate_versions", String.valueOf(isolateCheck.isSelected()))
                 .set("auto_memory", autoMemCheck.isSelected())
                 .set("max_mem", String.valueOf((int) maxMemSlider.getValue()))
                 .set("min_mem", String.valueOf((int) minMemSlider.getValue()))

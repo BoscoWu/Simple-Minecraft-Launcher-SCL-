@@ -33,6 +33,11 @@ public final class GameLauncher {
         public String gameArgs = "";
         public String windowTitle = "Minecraft";
         public boolean demo = false;
+        /**
+         * 版本隔离：为 true 时游戏目录用 {@code versions/<id>/game}，
+         * 各版本的存档 / 模组 / 设置互不干扰。
+         */
+        public boolean isolate = true;
     }
 
     private final Path mcDir;
@@ -44,8 +49,11 @@ public final class GameLauncher {
 
     /** 启动游戏，返回进程 */
     public Process launch(LaunchOptions opt) throws Exception {
-        // 0. 确保游戏语言默认是简体中文
-        ensureChineseLanguage(opt.versionId);
+        // 0. 先定下游戏目录（版本隔离），后面 options.txt 也写这里
+        Path gameDir = opt.isolate ? prepareIsolatedGameDir(opt.versionId) : mcDir;
+
+        // 0.5 确保游戏语言默认是简体中文
+        ensureChineseLanguage(gameDir);
 
         // 1. 合并继承链，得到最终版本 JSON
         JsonNode vjson = mergeVersionJson(opt.versionId);
@@ -72,8 +80,8 @@ public final class GameLauncher {
         Path nativesDir = mcDir.resolve("versions").resolve(opt.versionId).resolve("natives");
         Files.createDirectories(nativesDir);
 
-        // 4. 变量替换表
-        Path gameDir = mcDir;
+        // 4. 变量替换表（gameDir 已在步骤 0 决定：
+        //    开启隔离时是 versions/<id>/game，各版本存档/模组/设置互不干扰）
         String assetsDir = mcDir.resolve("assets").toAbsolutePath().toString();
         String assetIndex = vjson.path("assetIndex").path("id").asText("legacy");
         String libDir = mcDir.resolve("libraries").toAbsolutePath().toString();
@@ -222,9 +230,9 @@ public final class GameLauncher {
      *
      * <p>已存在 options.txt 时只补写 lang 字段，不改动用户其他设置。</p>
      */
-    private void ensureChineseLanguage(String versionId) {
+    private void ensureChineseLanguage(Path gameDir) {
         try {
-            Path options = mcDir.resolve("options.txt");
+            Path options = gameDir.resolve("options.txt");
             String langLine = "lang:zh_cn";
             if (!Files.isRegularFile(options)) {
                 // 新配置文件：写入必要的默认项
@@ -366,6 +374,117 @@ public final class GameLauncher {
             Log.info("该版本没有独立的客户端 jar（加载器版本通常不需要）");
         }
         return String.join(File.pathSeparator, entries);
+    }
+
+    /**
+     * 准备版本隔离的游戏目录 {@code versions/<id>/game}。
+     *
+     * <p>首次为某个版本启用隔离时，如果共享 {@code .minecraft} 里已有
+     * 数据（存档、模组、设置），会把它们<b>复制</b>一份过来，
+     * 避免用户升级后觉得「存档没了」。原数据保留不动。</p>
+     *
+     * <p>目录结构：</p>
+     * <pre>
+     * versions/&lt;id&gt;/game/
+     * ├── saves/           世界存档
+     * ├── mods/            模组
+     * ├── resourcepacks/   资源包
+     * ├── shaderpacks/     光影包
+     * ├── config/          Forge/NeoForge 配置
+     * └── options.txt      游戏设置
+     * </pre>
+     */
+    private Path prepareIsolatedGameDir(String versionId) {
+        Path gameDir = mcDir.resolve("versions").resolve(versionId).resolve("game");
+        try {
+            boolean firstTime = !Files.isDirectory(gameDir);
+            Files.createDirectories(gameDir);
+
+            // 建好标准子目录
+            for (String sub : new String[]{
+                    "saves", "mods", "resourcepacks", "shaderpacks",
+                    "resourcepacks", "logs", "screenshots", "config"}) {
+                Files.createDirectories(gameDir.resolve(sub));
+            }
+
+            if (firstTime) {
+                // 首次隔离：从共享目录搬一份过来
+                long copied = copySharedContent(gameDir);
+                if (copied > 0) {
+                    Log.info("已把共享数据复制到隔离目录 " + versionId
+                            + "/game（" + copied + " 项）");
+                }
+            }
+        } catch (Exception e) {
+            Log.warn("准备隔离目录失败，退回共享目录: " + e.getMessage());
+            return mcDir;
+        }
+        return gameDir;
+    }
+
+    /**
+     * 把共享 {@code .minecraft} 里的用户数据复制到隔离目录。
+     *
+     * @return 复制了多少项
+     */
+    private long copySharedContent(Path gameDir) {
+        long count = 0;
+
+        // 1. 目录类（存档最重要，一定要搬）
+        for (String sub : new String[]{"saves", "mods", "resourcepacks",
+                "shaderpacks", "config"}) {
+            Path src = mcDir.resolve(sub);
+            Path dst = gameDir.resolve(sub);
+            if (!Files.isDirectory(src)) continue;
+            try (var s = Files.list(src)) {
+                for (Path item : s.toList()) {
+                    Path target = dst.resolve(item.getFileName());
+                    if (Files.exists(target)) continue;
+                    try {
+                        copyTree(item, target);
+                        count++;
+                    } catch (Exception e) {
+                        Log.warn("复制 " + item.getFileName() + " 失败: " + e.getMessage());
+                    }
+                }
+            } catch (Exception e) {
+                Log.warn("读取共享 " + sub + " 失败: " + e.getMessage());
+            }
+        }
+
+        // 2. 设置文件
+        try {
+            Path opts = mcDir.resolve("options.txt");
+            Path dstOpts = gameDir.resolve("options.txt");
+            if (Files.isRegularFile(opts) && !Files.exists(dstOpts)) {
+                Files.copy(opts, dstOpts);
+                count++;
+            }
+        } catch (Exception ignored) {
+        }
+
+        return count;
+    }
+
+    /** 递归复制单个文件或目录 */
+    private static void copyTree(Path src, Path dst) throws Exception {
+        if (Files.isRegularFile(src)) {
+            Files.createDirectories(dst.getParent());
+            Files.copy(src, dst, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return;
+        }
+        try (var s = Files.walk(src)) {
+            for (Path p : s.toList()) {
+                Path target = dst.resolve(src.relativize(p).toString());
+                if (Files.isDirectory(p)) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.createDirectories(target.getParent());
+                    Files.copy(p, target,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
     }
 
     /**

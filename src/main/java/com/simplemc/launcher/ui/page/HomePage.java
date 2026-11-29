@@ -402,6 +402,10 @@ public final class HomePage {
         opt.jvmArgs = config.getString("jvm_args");
         opt.gameArgs = config.getString("game_args");
         opt.windowTitle = config.getString("window_title");
+        // 版本隔离：默认开启，设置里可关
+        String isoSetting = config.getString("isolate_versions");
+        opt.isolate = !"false".equalsIgnoreCase(isoSetting);
+        Log.info("版本隔离: " + (opt.isolate ? "开启" : "关闭"));
 
         window.setProgress("正在启动 " + versionId + " ...", 0.3, "");
         CompletableFuture.runAsync(() -> {
