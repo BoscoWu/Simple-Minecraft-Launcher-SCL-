@@ -201,7 +201,15 @@ public final class UpdateManager {
         if (result.downloadUrl() == null) {
             throw new IllegalStateException("没有可用的下载地址");
         }
-        Path dest = Constants.APP_DIR.resolve(result.assetName());
+
+        // 放到当前 exe 的同一目录（不是 Constants.APP_DIR 猜的目录），
+        // 文件名用官方名字；真正替换时会改成「当前 exe 的名字」，
+        // 免得用户目录里堆一堆 SimpleMCLauncher-x.y.z-windows.exe。
+        Path exe = currentExe();
+        Path dir = (exe != null && exe.getParent() != null)
+                ? exe.getParent() : Constants.APP_DIR;
+        Path dest = dir.resolve(result.assetName());
+
         stage.accept("下载更新 " + result.latestVersion() + "（"
                 + Downloader.humanSize(result.size()) + "）...");
 
@@ -306,34 +314,75 @@ public final class UpdateManager {
     /**
      * 定位当前可执行文件。
      *
-     * <p>单文件版：{@code scl.app.dir} 指向 exe 所在目录。</p>
-     * <p>jpackage 版：exe 在 {@code <root>/app/} 下。</p>
+     * <p>不能写死文件名：从 GitHub 下载的发行版叫
+     * {@code SimpleMCLauncher-5.2.8-windows.exe}（带版本号），
+     * 用户也可能自己重命名。所以优先用 stub 传进来的真实路径，
+     * 再退到目录扫描。</p>
      */
     private static Path currentExe() {
         try {
-            String exeName = isWindows() ? "SimpleMCLauncher.exe" : "SimpleMCLauncher";
-
-            // 1. 单文件版：scl.app.dir 就是 exe 目录
-            String appDir = System.getProperty("scl.app.dir");
-            if (appDir != null && !appDir.isBlank()) {
-                Path p = Path.of(appDir, exeName);
+            // 1. 单文件 exe：stub 通过 -Dscl.exe.path 传入自己的完整路径
+            String selfPath = System.getProperty("scl.exe.path");
+            if (selfPath != null && !selfPath.isBlank()) {
+                Path p = Path.of(selfPath);
                 if (Files.isRegularFile(p)) return p;
             }
 
-            // 2. jpackage：<root>/app/<exe>
+            // 2. jpackage：jpackage.app-path 就是 exe
             String jp = System.getProperty("jpackage.app-path");
             if (jp != null && !jp.isBlank()) {
                 Path p = Path.of(jp);
                 if (Files.isRegularFile(p)) return p;
             }
 
-            // 3. 兜底
-            Path exe = Constants.APP_DIR.resolve(exeName);
+            // 3. 在程序目录里找（兼容各种改名）
+            String appDir = System.getProperty("scl.app.dir");
+            Path dir = (appDir != null && !appDir.isBlank())
+                    ? Path.of(appDir) : Constants.APP_DIR;
+
+            Path found = findLauncherExe(dir);
+            if (found != null) return found;
+
+            // 4. 最后才试固定名字
+            Path exe = dir.resolve(isWindows() ? "SimpleMCLauncher.exe" : "SimpleMCLauncher");
             if (Files.isRegularFile(exe)) return exe;
+
+            Log.warn("无法定位当前 exe，程序目录: " + dir);
         } catch (Exception e) {
             Log.warn("定位 exe 失败: " + e.getMessage());
         }
         return null;
+    }
+
+    /**
+     * 在目录里找启动器 exe：名字以 SimpleMCLauncher 开头、以 .exe 结尾，
+     * 且不是更新临时文件。
+     */
+    private static Path findLauncherExe(Path dir) {
+        if (!Files.isDirectory(dir)) return null;
+        try (var s = Files.list(dir)) {
+            return s.filter(Files::isRegularFile)
+                    .filter(p -> {
+                        String n = p.getFileName().toString().toLowerCase();
+                        return n.startsWith("simplemclauncher")
+                                && n.endsWith(".exe")
+                                && !n.startsWith("_update")     // 更新临时文件
+                                && !n.contains("_new");
+                    })
+                    // 多个候选时取修改时间最新的（通常就是当前用的）
+                    .max((a, b) -> {
+                        try {
+                            return Files.getLastModifiedTime(a)
+                                    .compareTo(Files.getLastModifiedTime(b));
+                        } catch (Exception e) {
+                            return 0;
+                        }
+                    })
+                    .orElse(null);
+        } catch (Exception e) {
+            Log.warn("扫描目录失败: " + e.getMessage());
+            return null;
+        }
     }
 
     /** 版本比较：返回 >0 表示 a 比 b 新 */

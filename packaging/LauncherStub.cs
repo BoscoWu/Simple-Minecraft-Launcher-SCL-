@@ -76,6 +76,9 @@ static class Program
             sb.Append("\"-Dscl.data.dir=").Append(dataDir).Append("\" ");
             // 告诉启动器自带的 JRE 在哪；用户没装 Java 时游戏要用它
             sb.Append("\"-Dscl.jre.dir=").Append(jreDir).Append("\" ");
+            // 传入自身完整路径：自动更新要替换这个文件。
+            // 不能靠文件名猜，发行版叫 SimpleMCLauncher-x.y.z-windows.exe。
+            sb.Append("\"-Dscl.exe.path=").Append(exePath).Append("\" ");
             sb.Append("--module-path \"").Append(fxPath).Append("\" ");
             sb.Append("--add-modules javafx.controls,javafx.graphics,javafx.base ");
             sb.Append("-cp \"").Append(mainJar).Append("\" ");
