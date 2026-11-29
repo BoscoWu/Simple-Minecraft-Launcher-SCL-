@@ -50,6 +50,21 @@ public final class GameLauncher {
         // 1. 合并继承链，得到最终版本 JSON
         JsonNode vjson = mergeVersionJson(opt.versionId);
 
+        // 1.5 校验 Java 版本：版本 JSON 里声明了 majorVersion 时，
+        //     所选 Java 偏低会直接报 UnsupportedClassVersionError，
+        //     这里提前拦住并给出可读的提示。
+        int need = JavaManager.requiredJavaFromJson(vjson);
+        if (need > 0) {
+            JavaManager.JavaInfo info = JavaManager.probe(opt.javaPath);
+            if (info != null && info.major() > 0 && info.major() < need) {
+                throw new IllegalStateException(
+                        "该版本需要 Java " + need + "，当前选的是 Java " + info.major()
+                        + "\n\n请到「设置 → Java」安装 Java " + need + "，或换一个更低的游戏版本。"
+                        + "\n（" + opt.versionId + " 的版本文件声明了 javaVersion.majorVersion="
+                        + need + "）");
+            }
+        }
+
         // 2. 构造 classpath
         String classpath = buildClasspath(vjson, opt.versionId);
 

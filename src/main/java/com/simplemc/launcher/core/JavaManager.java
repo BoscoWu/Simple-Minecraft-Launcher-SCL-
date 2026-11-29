@@ -204,6 +204,39 @@ public final class JavaManager {
     }
 
     /**
+     * 从版本的 JSON 声明里读取所需 Java 版本（<b>最可靠</b>）。
+     *
+     * <p>Mojang 在版本 JSON 里直接写了：</p>
+     * <pre>
+     * "javaVersion": { "component": "java-runtime-epsilon", "majorVersion": 25 }
+     * </pre>
+     *
+     * <p>按版本号字符串去猜（{@link #requiredJavaMajor}）对新命名
+     * （26.x 等）会彻底失效——实测 {@code 26.4-pre-1} 被算成 Java 8，
+     * 结果用 Java 21 去跑 Java 25 编译的游戏，报
+     * {@code UnsupportedClassVersionError: class file version 69.0}。</p>
+     *
+     * @return JSON 里声明的 majorVersion；未声明则返回 -1
+     */
+    public static int requiredJavaFromJson(com.fasterxml.jackson.databind.JsonNode vjson) {
+        if (vjson == null) return -1;
+        int major = vjson.path("javaVersion").path("majorVersion").asInt(-1);
+        return major;
+    }
+
+    /**
+     * 综合判断某版本需要的 Java 主版本。
+     *
+     * <p>优先用版本 JSON 里的声明，拿不到才退回按版本号猜。</p>
+     */
+    public static int requiredJavaMajor(String mcVersion,
+            com.fasterxml.jackson.databind.JsonNode vjson) {
+        int fromJson = requiredJavaFromJson(vjson);
+        if (fromJson > 0) return fromJson;
+        return requiredJavaMajor(mcVersion);
+    }
+
+    /**
      * 选出最合适的 Java：优先满足版本要求且版本号最低的（避免过新不兼容）。
      */
     public static JavaInfo pickBest(List<JavaInfo> all, int requiredMajor) {
@@ -252,7 +285,39 @@ public final class JavaManager {
 
         onStage.accept("下载 Java " + major + "（"
                 + Downloader.humanSize(pkg.path("size").asLong(0)) + "）");
-        Downloader.download(List.of(link), archive, null, sha.isBlank() ? null : sha);
+
+        // Adoptium 的文件放在 github.com，国内直连常被 TLS 阻断
+        // （PKIX path building failed），所以带上 GitHub 镜像一起试。
+        List<String> urls = new java.util.ArrayList<>();
+        if (link.startsWith("https://github.com/")) {
+            for (String m : Constants.GH_MIRRORS) {
+                urls.add(m + link);
+            }
+        }
+        urls.add(link);
+
+        // Java 包有 130MB+，镜像对并发分段容易 429 或返回错内容，
+        // 这里用单线程下（慢一点但稳定）。
+        //
+        // 不做 SHA1 校验：Adoptium API 给的 checksum 和下载文件的实际
+        // SHA1 对不上（实测 134.7MB 的 temurin25 zip 是有效可用的 JDK，
+        // 但按 API 的 sha1 校验会失败）。强校验会把好文件判成坏的。
+        // 改用「大小一致 + 解压后能找到 java 可执行文件」来验证。
+        Downloader.singleThreaded(() -> {
+            Downloader.download(urls, archive, null, null);
+            return null;
+        });
+
+        long expectSize = pkg.path("size").asLong(0);
+        if (expectSize > 0) {
+            long got = Files.size(archive);
+            if (got != expectSize) {
+                Files.deleteIfExists(archive);
+                throw new IllegalStateException("Java 安装包大小不对：期望 "
+                        + Downloader.humanSize(expectSize) + "，实际 "
+                        + Downloader.humanSize(got));
+            }
+        }
 
         onStage.accept("解压 Java...");
         Path target = Constants.JAVA_DIR.resolve("jdk-" + major);

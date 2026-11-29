@@ -53,6 +53,31 @@ public final class Downloader {
     private static final long MIN_MULTI_SIZE = 512 * 1024;
 
     /**
+     * 单线程下载开关（线程本地）。
+     *
+     * <p>部分 GitHub 镜像对并发分段请求会返回 429 或内容错乱，
+     * 这类大文件（如 Java 运行时）改用单线程更可靠。</p>
+     */
+    private static final ThreadLocal<Boolean> FORCE_SINGLE = new ThreadLocal<>();
+
+    /** 在单线程模式下执行一段下载逻辑 */
+    public static <T> T singleThreaded(java.util.concurrent.Callable<T> task)
+            throws Exception {
+        Boolean old = FORCE_SINGLE.get();
+        FORCE_SINGLE.set(Boolean.TRUE);
+        try {
+            return task.call();
+        } finally {
+            if (old == null) FORCE_SINGLE.remove();
+            else FORCE_SINGLE.set(old);
+        }
+    }
+
+    private static boolean forceSingle() {
+        return Boolean.TRUE.equals(FORCE_SINGLE.get());
+    }
+
+    /**
      * 共享的 HttpClient。
      * 每次下载都新建 client 会导致频繁 TLS 握手，
      * 在 BMCLAPI 这类限流站点上极易出现 "Remote host terminated the handshake"。
@@ -205,7 +230,7 @@ public final class Downloader {
             Log.warn("探测失败: " + e.getMessage());
         }
 
-        if (supportRange && size > MIN_MULTI_SIZE) {
+        if (supportRange && size > MIN_MULTI_SIZE && !forceSingle()) {
             try {
                 multiPart(url, dest, size, progress);
                 return;

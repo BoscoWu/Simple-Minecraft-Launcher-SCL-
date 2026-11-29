@@ -335,14 +335,57 @@ public final class HomePage {
             return;
         }
 
-        // 选 Java
-        int required = JavaManager.requiredJavaMajor(
-                new com.simplemc.launcher.core.InstanceManager(Constants.MC_DIR)
-                        .resolveBaseVersion(versionId));
+        // 选 Java。
+        // 优先用版本 JSON 里声明的 javaVersion.majorVersion，
+        // 按版本号猜对新命名（26.x）会算错（实测 26.4-pre-1 被算成 Java 8）。
+        int required = 17;
+        try {
+            com.fasterxml.jackson.databind.JsonNode vjson =
+                    new com.simplemc.launcher.core.VersionManager(null)
+                            .readVersionJson(versionId);
+            required = JavaManager.requiredJavaMajor(versionId, vjson);
+        } catch (Exception e) {
+            com.simplemc.launcher.util.Log.warn(
+                    "读取版本 JSON 失败，按版本号推断 Java: " + e.getMessage());
+            required = JavaManager.requiredJavaMajor(
+                    new com.simplemc.launcher.core.InstanceManager(Constants.MC_DIR)
+                            .resolveBaseVersion(versionId));
+        }
+        com.simplemc.launcher.util.Log.info("该版本需要 Java " + required);
         List<JavaManager.JavaInfo> javas = JavaManager.detectAll();
         JavaManager.JavaInfo java = JavaManager.pickBest(javas, required);
         if (java == null) {
-            showError("无法启动", "没有找到可用的 Java，请先在「设置」中安装 Java");
+            // 没有满足要求的 Java —— 主动询问并自动下载，
+            // 不把用户丢到设置页自己找。
+            int need = required;
+            javafx.scene.control.Alert ask = new javafx.scene.control.Alert(
+                    javafx.scene.control.Alert.AlertType.CONFIRMATION);
+            ask.setTitle("需要 Java " + need);
+            ask.setHeaderText("这个版本需要 Java " + need + "，当前没有可用的");
+            ask.setContentText("要现在自动下载安装吗？（约 150 MB，从 Adoptium 官方下载）\n\n"
+                    + "也可以点「取消」，之后到「设置 → Java」手动安装。");
+            ask.initOwner(window.stage());
+            var pick = ask.showAndWait();
+            if (pick.isEmpty() || pick.get() != javafx.scene.control.ButtonType.OK) return;
+
+            CompletableFuture.runAsync(() -> {
+                try {
+                    window.setProgress("正在下载 Java " + need + "...", 0.3, "");
+                    JavaManager.install(need, s -> Platform.runLater(() ->
+                            window.setProgress(s, 0.5, "")));
+                    Platform.runLater(() -> {
+                        window.setProgress("Java 安装完成", 1.0, "100%");
+                        showInfo("Java " + need + " 安装完成，请再点一次「启动游戏」。");
+                    });
+                } catch (Exception e) {
+                    com.simplemc.launcher.util.Log.error("Java 安装失败", e);
+                    Platform.runLater(() -> {
+                        window.setProgress("安装失败", 0, "0%");
+                        showError("Java 安装失败",
+                                e.getMessage() + "\n\n可到「设置 → Java」重试。");
+                    });
+                }
+            });
             return;
         }
 
