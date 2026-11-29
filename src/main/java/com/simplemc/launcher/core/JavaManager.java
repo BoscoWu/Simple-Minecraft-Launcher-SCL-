@@ -68,8 +68,11 @@ public final class JavaManager {
                         "java.exe").toString());
             }
         }
-        // 启动器自带目录（自动下载的 Java）
-        candidates.add(Constants.JAVA_DIR.resolve("bin").resolve(exe("java")).toString());
+        // 启动器自动下载的 Java。
+        // 不能假设是 <JAVA_DIR>/bin/java：Adoptium 的 zip 解压后
+        // 是 <JAVA_DIR>/jdk-25/jdk-25.0.5.1+2/bin/java.exe（多两层），
+        // 所以要扫描整个 JAVA_DIR。
+        candidates.addAll(installedJavaExecutables());
 
         // 启动器自身的运行时（单文件 exe 解压出的 JRE / jpackage 的 runtime）。
         // 用户没装 Java 时这是唯一可用来源，缺了游戏一定起不来。
@@ -83,6 +86,33 @@ public final class JavaManager {
         }
         found.sort((a, b) -> Integer.compare(b.major(), a.major()));
         return found;
+    }
+
+    /**
+     * 扫描 {@link Constants#JAVA_DIR} 下所有 java 可执行文件。
+     *
+     * <p>自动下载的 Java 解压后目录层级不固定（多一层
+     * {@code jdk-25.0.5.1+2} 是常态），所以用深度搜索而不是固定路径。</p>
+     */
+    private static List<String> installedJavaExecutables() {
+        List<String> out = new ArrayList<>();
+        Path root = Constants.JAVA_DIR;
+        if (!Files.isDirectory(root)) return out;
+
+        String want = exe("java");
+        try (var s = Files.walk(root, 5)) {
+            s.filter(Files::isRegularFile)
+             .filter(p -> p.getFileName().toString().equals(want))
+             // 只要 bin 目录下的，避免匹配到别的同名文件
+             .filter(p -> p.getParent() != null
+                     && "bin".equals(p.getParent().getFileName().toString()))
+             // 跳过 .cache 里的临时解压
+             .filter(p -> !p.toString().contains(".cache"))
+             .forEach(p -> out.add(p.toAbsolutePath().toString()));
+        } catch (Exception e) {
+            Log.warn("扫描已安装 Java 失败: " + e.getMessage());
+        }
+        return out;
     }
 
     /**
@@ -332,14 +362,76 @@ public final class JavaManager {
             throw new IllegalStateException("暂不支持该安装包格式: " + name);
         }
 
-        // Adoptium 的 zip 解压后通常多一层目录，拍平
+        // Adoptium 的 zip 解压后通常多一层目录，深度查找
         Path javaBin = findJavaExecutable(target);
         if (javaBin == null) {
             throw new IllegalStateException("解压后找不到 java 可执行文件");
         }
+
+        // 校验核心文件是否齐全。
+        // 下载被截断时 zip 仍能解压出一部分文件（zip 是流式格式），
+        // 光看「有没有 java.exe」不够 —— 必须确认 jvm.dll 也在，
+        // 否则启动游戏时才报错，用户根本看不出原因。
+        String missing = verifyJavaHome(javaBin);
+        if (missing != null) {
+            deleteTree(target);
+            throw new IllegalStateException("Java 安装不完整（缺少 " + missing + "）。"
+                    + "可能是下载中断，请重试。");
+        }
+
         Files.deleteIfExists(archive);
         onStage.accept("Java " + major + " 安装完成: " + javaBin);
         return javaBin;
+    }
+
+    /**
+     * 校验 Java 安装目录是否完整。
+     *
+     * @return 缺失的关键文件说明；完整时返回 null
+     */
+    private static String verifyJavaHome(Path javaExe) {
+        Path home = javaExe.getParent();             // .../bin
+        if (home == null) return "bin 目录";
+        home = home.getParent();                     // java home
+        if (home == null) return "java home";
+
+        // jvm.dll：Windows 在 bin/server/，Linux/macOS 在 lib/server/
+        String[] dllPaths = {
+                "bin/server/jvm.dll",
+                "lib/server/jvm.dll",
+                "lib/server/libjvm.so",
+                "lib/server/libjvm.dylib",
+        };
+        boolean hasJvm = false;
+        for (String rel : dllPaths) {
+            if (Files.isRegularFile(home.resolve(rel.replace('/',
+                    java.io.File.separatorChar)))) {
+                hasJvm = true;
+                break;
+            }
+        }
+        if (!hasJvm) return "jvm 运行时库";
+
+        // lib/modules（Java 9+ 的核心模块）
+        if (!Files.isRegularFile(home.resolve("lib").resolve("modules"))) {
+            return "lib/modules";
+        }
+
+        // 用 java -version 实际跑一次，确保真的能用
+        try {
+            var p = new ProcessBuilder(javaExe.toString(), "-version")
+                    .redirectErrorStream(true).start();
+            boolean done = p.waitFor(20, TimeUnit.SECONDS);
+            if (!done) {
+                p.destroyForcibly();
+                return "无法执行 java -version";
+            }
+            if (p.exitValue() != 0) return "java -version 执行失败";
+        } catch (Exception e) {
+            return "无法执行 java: " + e.getMessage();
+        }
+
+        return null;
     }
 
     private static Path findJavaExecutable(Path root) {
