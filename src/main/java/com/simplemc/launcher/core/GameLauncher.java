@@ -119,6 +119,9 @@ public final class GameLauncher {
         cmd.add("-Xmx" + opt.maxMemMb + "m");
         cmd.add("-Xms" + opt.minMemMb + "m");
 
+        // 原版 jar 的名字（NeoForge/Forge 的 -DignoreList 需要它）
+        String vanillaJarName = vanillaJarName(opt.versionId);
+
         // 官方自带 JVM 参数
         String osKey = currentOsName();
         JsonNode argsNode = vjson.path("arguments");
@@ -131,6 +134,19 @@ public final class GameLauncher {
                 // 官方会给 -cp ${classpath}，我们统一自己拼
                 if (s.equals("-cp") || s.equals("-classpath") || s.startsWith("-cp ")) {
                     continue;
+                }
+                // -DignoreList：NeoForge 写的是 ${version_name}.jar，
+                // 但我们把 version_name 设成了实例 ID，结果变成排除
+                // neoforge-21.1.268.jar —— 而真正该排除的是原版
+                // 1.21.1.jar（它已经在 classpath 里，又被当成模块加载，
+                // 导致 "Module minecraft contains package net.minecraft.server"）。
+                if (s.startsWith("-DignoreList=")) {
+                    String list = s.substring("-DignoreList=".length());
+                    if (vanillaJarName != null
+                            && !list.contains(vanillaJarName)) {
+                        list = list + "," + vanillaJarName;
+                    }
+                    s = "-DignoreList=" + list;
                 }
                 // 有的参数值里带空格（如 Fabric 的 "-DFabricMcEmu= net.minecraft..."），
                 // 但 -Dname= value 这种形式必须拼成 -Dname=value，否则 JVM 会把
@@ -215,10 +231,35 @@ public final class GameLauncher {
         Path logFile = mcDir.resolve("logs").resolve("launcher-latest.log");
         Files.createDirectories(logFile.getParent());
         Files.deleteIfExists(logFile);
-        pb.redirectOutput(ProcessBuilder.Redirect.to(logFile.toFile()));
 
         process = pb.start();
-        Log.info("游戏已启动, PID=" + process.pid());
+
+        // 把游戏进程的 stdout/stderr 同时写到：
+        //   1) logs/launcher-latest.log（单独的游戏输出）
+        //   2) 主日志 launcher.log（带 [GAME] 前缀，方便一处看全）
+        final int pid = (int) process.pid();
+        Thread pump = new Thread(() -> {
+            try (var reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(process.getInputStream(),
+                            java.nio.charset.StandardCharsets.UTF_8));
+                 var out = Files.newOutputStream(logFile,
+                         java.nio.file.StandardOpenOption.CREATE,
+                         java.nio.file.StandardOpenOption.APPEND)) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    out.write((line + System.lineSeparator())
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    // 关键输出转进主日志
+                    Log.game(line);
+                }
+            } catch (Exception e) {
+                Log.warn("读取游戏输出失败: " + e.getMessage());
+            }
+        }, "game-log-" + pid);
+        pump.setDaemon(true);
+        pump.start();
+
+        Log.info("游戏已启动, PID=" + pid);
         return process;
     }
 
@@ -485,6 +526,42 @@ public final class GameLauncher {
                 }
             }
         }
+    }
+
+    /**
+     * 找原版客户端 jar 的文件名（如 {@code 1.21.1.jar}）。
+     *
+     * <p>NeoForge / Forge 的 {@code -DignoreList} 需要它：原版 jar 已经在
+     * classpath 上，如果不在 ignoreList 里，会被 modlauncher 再当模块加载一次，
+     * 导致两边导出同一个包而崩溃：</p>
+     * <pre>
+     * ResolutionException: Module minecraft contains package net.minecraft.server,
+     *   module _1._21._1 exports package net.minecraft.server to minecraft
+     * </pre>
+     *
+     * <p>沿 inheritsFrom 链找那个真正有 jar 文件的版本。</p>
+     */
+    private String vanillaJarName(String versionId) {
+        String current = versionId;
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        while (current != null && !current.isBlank() && seen.add(current)) {
+            Path jar = mcDir.resolve("versions").resolve(current)
+                    .resolve(current + ".jar");
+            if (Files.isRegularFile(jar)) {
+                return current + ".jar";
+            }
+            Path json = mcDir.resolve("versions").resolve(current)
+                    .resolve(current + ".json");
+            if (!Files.isRegularFile(json)) break;
+            try {
+                JsonNode node = com.simplemc.launcher.util.Http.MAPPER
+                        .readTree(Files.readAllBytes(json));
+                current = node.path("inheritsFrom").asText("");
+            } catch (Exception e) {
+                break;
+            }
+        }
+        return null;
     }
 
     /**

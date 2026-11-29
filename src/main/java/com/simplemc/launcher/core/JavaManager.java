@@ -75,17 +75,98 @@ public final class JavaManager {
         candidates.addAll(installedJavaExecutables());
 
         // 启动器自身的运行时（单文件 exe 解压出的 JRE / jpackage 的 runtime）。
-        // 用户没装 Java 时这是唯一可用来源，缺了游戏一定起不来。
+        // 注意：这是 jlink 精简过的运行时，模块不全，
+        // 是否适合跑游戏由 usableForGame() 判断。
         candidates.addAll(bundledRuntimes());
 
         for (String c : candidates) {
-            JavaInfo info = probe(c);
-            if (info != null && found.stream().noneMatch(f -> f.path().equals(info.path()))) {
+            JavaInfo probed = probe(c);
+            if (probed == null) continue;
+            // 统一存绝对路径：之前会存成 "java"（裸名字），
+            // 启动游戏时依赖 PATH 解析，可能拿到别的 JRE
+            String abs = toAbsoluteJavaPath(probed.path());
+            final JavaInfo info = (abs != null && !abs.equals(probed.path()))
+                    ? new JavaInfo(abs, probed.version(), probed.vendor(), probed.major())
+                    : probed;
+            if (found.stream().noneMatch(f -> f.path().equals(info.path()))) {
                 found.add(info);
             }
         }
         found.sort((a, b) -> Integer.compare(b.major(), a.major()));
         return found;
+    }
+
+    /**
+     * 把可能为裸名字的 java 解析成绝对路径。
+     *
+     * <p>{@code ProcessBuilder("java", ...)} 依赖 PATH，用户环境里
+     * 可能有多个 java，实际拿到的未必是我们探测的那个。</p>
+     */
+    private static String toAbsoluteJavaPath(String path) {
+        try {
+            Path p = Path.of(path);
+            if (p.isAbsolute()) {
+                return Files.isRegularFile(p) ? p.toAbsolutePath().toString() : path;
+            }
+            // PATH 查找
+            String pathEnv = System.getenv("PATH");
+            if (pathEnv == null) return path;
+            for (String dir : pathEnv.split(java.io.File.pathSeparator)) {
+                if (dir.isBlank()) continue;
+                Path c = Path.of(dir, path);
+                if (Files.isRegularFile(c)) {
+                    return c.toAbsolutePath().toString();
+                }
+                if (isWindows() && !path.toLowerCase().endsWith(".exe")) {
+                    Path c2 = Path.of(dir, path + ".exe");
+                    if (Files.isRegularFile(c2)) {
+                        return c2.toAbsolutePath().toString();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return path;
+    }
+
+    /**
+     * 检查某个 Java 是否能跑 Minecraft。
+     *
+     * <p>jlink 精简过的运行时（例如单文件 exe 自带的 22 模块版本）
+     * 缺 {@code jdk.dynalink} / {@code jdk.naming.dns} 等模块，
+     * 跑原版或许可以，但 NeoForge / Forge 会直接崩在模块解析阶段：</p>
+     * <pre>
+     * java.lang.module.FindException: Module jdk.dynalink not found,
+     *   required by org.openjdk.nashorn
+     * </pre>
+     *
+     * <p>所以按模块数判断：完整 JDK 有 70 个左右，精简运行时只有 20 出头。</p>
+     */
+    public static boolean usableForGame(JavaInfo info) {
+        if (info == null) return false;
+        int n = countModules(info.path());
+        return n >= 40;   // 完整 JDK/JRE 都远超 40，精简运行时约 22
+    }
+
+    /** 数一个 java 的模块数量（失败返回 0） */
+    private static int countModules(String javaPath) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder(javaPath, "--list-modules");
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            int n = 0;
+            try (var r = new java.io.BufferedReader(
+                    new InputStreamReader(p.getInputStream()))) {
+                while (r.readLine() != null) n++;
+            }
+            if (!p.waitFor(15, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return 0;
+            }
+            return n;
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     /**
@@ -267,19 +348,44 @@ public final class JavaManager {
     }
 
     /**
-     * 选出最合适的 Java：优先满足版本要求且版本号最低的（避免过新不兼容）。
+     * 选出最合适的 Java 来<b>运行游戏</b>。
+     *
+     * <p>规则（按优先级）：</p>
+     * <ol>
+     *   <li>版本号必须 ≥ 要求</li>
+     *   <li>优先选模块齐全的（能跑 NeoForge/Forge），
+     *       精简运行时只在没有别的选择时才用</li>
+     *   <li>同等条件下选版本号最低的（避免过新不兼容）</li>
+     * </ol>
      */
     public static JavaInfo pickBest(List<JavaInfo> all, int requiredMajor) {
         if (all.isEmpty()) return null;
-        JavaInfo best = null;
+
+        JavaInfo bestFull = null;      // 模块齐全的
+        JavaInfo bestAny = null;       // 任意可用的
+
         for (JavaInfo j : all) {
-            if (j.major() >= requiredMajor) {
-                if (best == null || j.major() < best.major()) {
-                    best = j;
+            if (j.major() < requiredMajor) continue;
+
+            if (bestAny == null || j.major() < bestAny.major()) {
+                bestAny = j;
+            }
+
+            // 模块齐全才算完整运行时
+            if (usableForGame(j)) {
+                if (bestFull == null || j.major() < bestFull.major()) {
+                    bestFull = j;
                 }
             }
         }
-        return best != null ? best : all.get(0);
+
+        if (bestFull != null) return bestFull;
+        if (bestAny != null) {
+            Log.warn("没有找到模块齐全的 Java，使用精简运行时: " + bestAny.path()
+                    + "（NeoForge/Forge 可能无法启动）");
+            return bestAny;
+        }
+        return all.get(0);
     }
 
     /**
