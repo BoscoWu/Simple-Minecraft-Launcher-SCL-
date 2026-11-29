@@ -391,4 +391,117 @@ public final class JavaManager {
     private static String exe(String name) {
         return isWindows() ? name + ".exe" : name;
     }
+
+    /**
+     * 把 Java 的 bin 目录加入<b>用户级 PATH</b>（永久生效）。
+     *
+     * <p>不会碰系统级 PATH，也不需要管理员权限。</p>
+     *
+     * <p>Windows 上用 {@code reg} 命令读写注册表，比 PowerShell 快且
+     * 不受执行策略限制。</p>
+     *
+     * @param javaBinDir java 可执行文件所在目录
+     * @return 是否成功（已经是 PATH 一部分时也返回 true）
+     */
+    public static boolean addToUserPath(Path javaBinDir) {
+        if (javaBinDir == null || !Files.isDirectory(javaBinDir)) return false;
+        Path bin = javaBinDir.toAbsolutePath().normalize();
+
+        try {
+            if (isWindows()) {
+                return addToWindowsUserPath(bin);
+            } else {
+                return writeUnixPathHint(bin);
+            }
+        } catch (Exception e) {
+            Log.warn("修改 PATH 失败: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** Windows：改 HKCU\Environment 的 Path 值 */
+    private static boolean addToWindowsUserPath(Path bin) throws Exception {
+        // 读当前用户 PATH（不展开变量）
+        String current = readUserPathWindows();
+        String target = bin.toString();
+
+        // 已包含就跳过（大小写不敏感比较）
+        for (String part : current.split(";")) {
+            if (part.trim().equalsIgnoreCase(target)) {
+                Log.info("PATH 中已包含 " + target);
+                return true;
+            }
+        }
+
+        String updated = current.isBlank() ? target : (current.endsWith(";") ? current + target : current + ";" + target);
+
+        // 用 reg add 写入（/f 覆盖）
+        var pb = new ProcessBuilder("reg", "add", "HKCU\\Environment",
+                "/v", "Path", "/t", "REG_EXPAND_SZ", "/d", updated, "/f");
+        pb.redirectErrorStream(true);
+        Process p = pb.start();
+        boolean done = p.waitFor(10, TimeUnit.SECONDS);
+        int code = done ? p.exitValue() : -1;
+        String out = new String(p.getInputStream().readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8).trim();
+
+        if (code == 0) {
+            Log.info("已把 " + target + " 加入用户 PATH（新开终端生效）");
+            broadcastEnvChange();
+            return true;
+        }
+        Log.warn("reg add 失败(code=" + code + "): " + out);
+        return false;
+    }
+
+    /** 读取用户级 PATH（REG_EXPAND_SZ 原值） */
+    private static String readUserPathWindows() {
+        try {
+            var pb = new ProcessBuilder("reg", "query", "HKCU\\Environment",
+                    "/v", "Path");
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            String out = new String(p.getInputStream().readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            p.waitFor(10, TimeUnit.SECONDS);
+
+            // 输出形如：    Path    REG_EXPAND_SZ    C:\a;C:\b
+            for (String line : out.split("\r?\n")) {
+                String t = line.trim();
+                if (!t.startsWith("Path")) continue;
+                String[] parts = t.split("\\s{2,}");
+                if (parts.length >= 3) return parts[2].trim();
+            }
+        } catch (Exception e) {
+            Log.warn("读取 PATH 失败: " + e.getMessage());
+        }
+        return "";
+    }
+
+    /** 通知资源管理器环境变量已变，避免要重启电脑 */
+    private static void broadcastEnvChange() {
+        try {
+            // 通过 PowerShell 调用 Win32 API 广播 WM_SETTINGCHANGE
+            String ps = "[Environment]::SetEnvironmentVariable("
+                    + "'__scl_probe__', $null, 'User')";
+            new ProcessBuilder("powershell", "-NoProfile", "-Command", ps)
+                    .redirectErrorStream(true).start();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Linux / macOS：写一个提示文件，实际 PATH 由用户 shell 配置 */
+    private static boolean writeUnixPathHint(Path bin) {
+        try {
+            Path hint = Constants.DATA_DIR.resolve("java-path-hint.txt");
+            Files.writeString(hint,
+                    "把下面这行加到 ~/.bashrc 或 ~/.zshrc：\n"
+                    + "export PATH=\"" + bin + ":$PATH\"\n",
+                    java.nio.charset.StandardCharsets.UTF_8);
+            Log.info("已生成 PATH 提示: " + hint);
+            return false;   // 没真正改 PATH，返回 false 让 UI 说明
+        } catch (Exception e) {
+            return false;
+        }
+    }
 }

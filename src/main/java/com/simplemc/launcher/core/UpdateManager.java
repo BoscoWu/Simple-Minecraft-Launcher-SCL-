@@ -229,6 +229,18 @@ public final class UpdateManager {
     /**
      * 应用更新并重启（Windows）。
      *
+     * <p>做法：写一个纯 ASCII 的 .bat，等当前进程退出后
+     * 用新 exe 覆盖旧的，再启动新的。</p>
+     *
+     * <p><b>批处理脚本必须是纯 ASCII</b>：cmd.exe 按 ANSI 代码页解析
+     * .bat 文件，写入 UTF-8 中文会让解析错位（之前出现过
+     * {@code 'xxx' is not recognized as an internal or external command}），
+     * 导致更新完不重启。所以这里所有输出都用英文。</p>
+     *
+     * <p>也不用 {@code timeout} 命令：在没有控制台窗口时它会报
+     * 「Input redirection is not supported」直接退出。改用
+     * {@code ping -n 2 127.0.0.1} 做延时。</p>
+     *
      * @param newFile 下载好的新版本 exe
      */
     public static void applyAndRestart(Path newFile) throws Exception {
@@ -246,37 +258,82 @@ public final class UpdateManager {
         long pid = ProcessHandle.current().pid();
         Path bat = current.resolveSibling("_apply_update.bat");
 
+        // 纯 ASCII：注释和 echo 都不能有中文
         String script = "@echo off\r\n"
-                + "chcp 65001 >nul\r\n"
+                + "rem Simple MC Launcher update script\r\n"
+                + "setlocal\r\n"
+                + "set CUR=\"" + current.toAbsolutePath() + "\"\r\n"
+                + "set NEW=\"" + staged.toAbsolutePath() + "\"\r\n"
+                + "set PID=" + pid + "\r\n"
+                + "\r\n"
+                + "rem wait until the old process exits (max ~60s)\r\n"
+                + "set /a N=0\r\n"
                 + ":wait\r\n"
-                + "tasklist /FI \"PID eq " + pid + "\" 2>nul | find \"" + pid + "\" >nul\r\n"
+                + "set /a N+=1\r\n"
+                + "if %N% GTR 60 goto replace\r\n"
+                + "tasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\n"
                 + "if not errorlevel 1 (\r\n"
-                + "  timeout /t 1 /nobreak >nul\r\n"
+                + "  ping -n 2 127.0.0.1 >nul\r\n"
                 + "  goto wait\r\n"
                 + ")\r\n"
-                + "move /Y \"" + staged.toAbsolutePath() + "\" \""
-                + current.toAbsolutePath() + "\"\r\n"
-                + "start \"\" \"" + current.toAbsolutePath() + "\"\r\n"
-                + "del \"%~f0\"\r\n";
+                + "\r\n"
+                + ":replace\r\n"
+                + "rem give the OS a moment to release the file handle\r\n"
+                + "ping -n 2 127.0.0.1 >nul\r\n"
+                + "move /Y %NEW% %CUR% >nul 2>&1\r\n"
+                + "if errorlevel 1 (\r\n"
+                + "  ping -n 3 127.0.0.1 >nul\r\n"
+                + "  move /Y %NEW% %CUR% >nul 2>&1\r\n"
+                + ")\r\n"
+                + "\r\n"
+                + "rem start the new launcher from its own folder\r\n"
+                + "cd /d \"%~dp0\"\r\n"
+                + "start \"\" %CUR%\r\n"
+                + "\r\n"
+                + "rem clean up\r\n"
+                + "ping -n 2 127.0.0.1 >nul\r\n"
+                + "del %NEW% >nul 2>&1\r\n"
+                + "(goto) 2>nul & del \"%~f0\"\r\n";
 
-        Files.writeString(bat, script, java.nio.charset.StandardCharsets.UTF_8);
-        Log.info("已生成更新脚本，即将重启");
+        Files.writeString(bat, script, java.nio.charset.StandardCharsets.US_ASCII);
+        Log.info("已生成更新脚本，即将重启: " + bat);
 
         new ProcessBuilder("cmd", "/c", bat.toAbsolutePath().toString())
                 .directory(Constants.APP_DIR.toFile())
                 .start();
     }
 
+    /**
+     * 定位当前可执行文件。
+     *
+     * <p>单文件版：{@code scl.app.dir} 指向 exe 所在目录。</p>
+     * <p>jpackage 版：exe 在 {@code <root>/app/} 下。</p>
+     */
     private static Path currentExe() {
         try {
-            String cmd = System.getProperty("sun.java.command", "");
-            // jpackage 下 exe 就是启动器的可执行文件
-            Path exe = Constants.APP_DIR.resolve("SimpleMCLauncher.exe");
+            String exeName = isWindows() ? "SimpleMCLauncher.exe" : "SimpleMCLauncher";
+
+            // 1. 单文件版：scl.app.dir 就是 exe 目录
+            String appDir = System.getProperty("scl.app.dir");
+            if (appDir != null && !appDir.isBlank()) {
+                Path p = Path.of(appDir, exeName);
+                if (Files.isRegularFile(p)) return p;
+            }
+
+            // 2. jpackage：<root>/app/<exe>
+            String jp = System.getProperty("jpackage.app-path");
+            if (jp != null && !jp.isBlank()) {
+                Path p = Path.of(jp);
+                if (Files.isRegularFile(p)) return p;
+            }
+
+            // 3. 兜底
+            Path exe = Constants.APP_DIR.resolve(exeName);
             if (Files.isRegularFile(exe)) return exe;
-            return null;
         } catch (Exception e) {
-            return null;
+            Log.warn("定位 exe 失败: " + e.getMessage());
         }
+        return null;
     }
 
     /** 版本比较：返回 >0 表示 a 比 b 新 */

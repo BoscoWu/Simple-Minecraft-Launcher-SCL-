@@ -422,7 +422,27 @@ public final class HomePage {
                 Log.error("启动失败", e);
                 Platform.runLater(() -> {
                     window.setProgress("启动失败", 0, "0%");
-                    showError("启动失败", e.getMessage());
+                    String msg = String.valueOf(e.getMessage());
+
+                    // Java 版本不足：给一个「下载 Java N」按钮，点了就自动装
+                    int need = extractNeedJava(msg);
+                    if (msg.contains("该版本需要 Java") && need > 0) {
+                        showJavaMissingError("无法启动", msg, need);
+                        return;
+                    }
+
+                    // 游戏侧报 UnsupportedClassVersionError 时也兜一下：
+                    // 从消息里解析 class file version 反推 Java 主版本
+                    int fromClassVer = javaMajorFromClassVersion(msg);
+                    if (msg.contains("UnsupportedClassVersionError") && fromClassVer > 0) {
+                        showJavaMissingError("无法启动",
+                                "游戏是用 Java " + fromClassVer + " 编译的，"
+                                + "当前 Java 版本过低。\n\n点击下面的按钮自动下载安装。",
+                                fromClassVer);
+                        return;
+                    }
+
+                    showError("启动失败", msg);
                 });
             }
         });
@@ -720,6 +740,35 @@ public final class HomePage {
         try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
     }
 
+    /**
+     * 从「该版本需要 Java 25，当前选的是 Java 21」里取出 25。
+     */
+    private static int extractNeedJava(String msg) {
+        try {
+            var m = java.util.regex.Pattern
+                    .compile("该版本需要 Java\\s*(\\d+)").matcher(msg);
+            if (m.find()) return Integer.parseInt(m.group(1));
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    /**
+     * 从 {@code class file version 69.0} 反推 Java 主版本。
+     *
+     * <p>Class 文件版本 = Java 主版本 + 44（Java 21 → 65，Java 25 → 69）。</p>
+     */
+    private static int javaMajorFromClassVersion(String msg) {
+        try {
+            var m = java.util.regex.Pattern
+                    .compile("class file version\\s*(\\d+)").matcher(msg);
+            if (m.find()) {
+                int cfv = Integer.parseInt(m.group(1));
+                return cfv - 44;
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
     private void showError(String title, String msg) {
         Platform.runLater(() -> {
             Alert a = new Alert(Alert.AlertType.ERROR);
@@ -728,6 +777,72 @@ public final class HomePage {
             a.setContentText(msg);
             a.initOwner(window.stage());
             a.showAndWait();
+        });
+    }
+
+    /**
+     * 错误提示 + 「下载 Java N」按钮。
+     *
+     * <p>Java 版本不足时用的是这个：用户在弹窗里直接点按钮就能装，
+     * 不用自己去找设置页。</p>
+     */
+    private void showJavaMissingError(String title, String msg, int javaMajor) {
+        Platform.runLater(() -> {
+            Alert a = new Alert(Alert.AlertType.ERROR);
+            a.setTitle(title);
+            a.setHeaderText("这个版本需要 Java " + javaMajor);
+
+            javafx.scene.control.ButtonType downloadBtn =
+                    new javafx.scene.control.ButtonType("下载 Java " + javaMajor);
+            javafx.scene.control.ButtonType laterBtn =
+                    new javafx.scene.control.ButtonType("稍后", javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
+            a.getButtonTypes().setAll(downloadBtn, laterBtn);
+
+            a.setContentText(msg);
+            a.initOwner(window.stage());
+
+            var picked = a.showAndWait();
+            if (picked.isPresent() && picked.get() == downloadBtn) {
+                downloadJava(javaMajor);
+            }
+        });
+    }
+
+    /**
+     * 下载安装指定 Java 版本，并尽量加入 PATH。
+     */
+    private void downloadJava(int major) {
+        CompletableFuture.runAsync(() -> {
+            try {
+                Platform.runLater(() -> window.setProgress(
+                        "正在下载 Java " + major + "...", 0.2, ""));
+
+                var javaBin = JavaManager.install(major, s -> Platform.runLater(() ->
+                        window.setProgress(s, 0.5, "")));
+
+                // 加入 PATH（用户级，永久生效）
+                boolean pathOk = JavaManager.addToUserPath(javaBin.getParent());
+
+                com.simplemc.launcher.util.Log.info("Java " + major + " 已安装: " + javaBin);
+
+                Platform.runLater(() -> {
+                    window.setProgress("Java " + major + " 安装完成", 1.0, "100%");
+                    String extra = pathOk
+                            ? "\n已添加到系统 PATH（新开的命令行可直接用 java）。"
+                            : "\n（PATH 未能自动修改，不影响启动器使用）";
+                    showInfo("Java " + major + " 安装完成\n\n" + javaBin + extra
+                            + "\n\n请再点一次「启动游戏」。");
+                    refreshVersionLabel();
+                });
+            } catch (Exception e) {
+                com.simplemc.launcher.util.Log.error("Java 安装失败", e);
+                Platform.runLater(() -> {
+                    window.setProgress("安装失败", 0, "0%");
+                    showError("Java 安装失败", e.getMessage()
+                            + "\n\n可到「设置 → Java」重试，或手动下载:"
+                            + "\nhttps://adoptium.net/");
+                });
+            }
         });
     }
 }
