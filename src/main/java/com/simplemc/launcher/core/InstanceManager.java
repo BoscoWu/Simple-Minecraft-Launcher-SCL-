@@ -811,9 +811,42 @@ public final class InstanceManager {
 
     // ---------------- zip 工具 ----------------
 
+    /**
+     * 解压整个压缩包。
+     *
+     * <p><b>编码是个坑</b>：Windows 上打的中文压缩包，条目名通常是 GBK，
+     * 而 Java 的 {@code new ZipFile(file)} 默认按 UTF-8 解析，
+     * 直接抛</p>
+     * <pre>
+     * ZipException: invalid CEN header (bad entry name or comment)
+     * </pre>
+     * <p>{@code ZipInputStream} 也不行（读到第一个中文名就
+     * {@code malformed input}）。所以这里用 {@code ZipFile + GBK}，
+     * 失败再退回 UTF-8。</p>
+     */
     private static void unzipAll(Path zip, Path dest) throws Exception {
-        try (ZipFile zf = new ZipFile(zip.toFile())) {
-            var entries = zf.entries();
+        ZipFile zf = null;
+        Exception first = null;
+        for (String cs : new String[]{"GBK", "UTF-8"}) {
+            try {
+                java.nio.charset.Charset charset =
+                        java.nio.charset.Charset.forName(cs);
+                zf = new ZipFile(zip.toFile(), charset);
+                Log.info("解压 " + zip.getFileName() + "（编码 " + cs + "，"
+                        + zf.size() + " 个条目）");
+                break;
+            } catch (Exception e) {
+                if (first == null) first = e;
+                Log.warn("用 " + cs + " 打开压缩包失败: " + e.getMessage());
+            }
+        }
+        if (zf == null) {
+            throw first != null ? first
+                    : new IllegalStateException("无法打开压缩包: " + zip);
+        }
+
+        try (ZipFile z = zf) {
+            var entries = z.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry e = entries.nextElement();
                 Path out = dest.resolve(e.getName()).normalize();
@@ -822,7 +855,7 @@ public final class InstanceManager {
                     Files.createDirectories(out);
                 } else {
                     Files.createDirectories(out.getParent());
-                    try (InputStream in = zf.getInputStream(e)) {
+                    try (InputStream in = z.getInputStream(e)) {
                         Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
                     }
                 }
