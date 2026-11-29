@@ -25,6 +25,19 @@ public final class VersionManager {
             "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     public static final String BMCLAPI_MANIFEST = BMCLAPI_BASE + "/mc/game/version_manifest_v2.json";
 
+    /**
+     * NeoForge / Forge 的 Maven 仓库（ForgeCDN）。
+     *
+     * <p>官方 {@code maven.neoforged.net} 在国内经常连接超时（实测 40s+ 无响应），
+     * 而 {@code neoforged.forgecdn.net} 是同一个 CDN 的备用域名，
+     * 实测 1 秒内返回。注意它的路径比官方多一段 {@code /releases/}：</p>
+     * <pre>
+     * 官方:  https://maven.neoforged.net/releases/net/neoforged/neoforge/...
+     * 现在:  https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/...
+     * </pre>
+     */
+    public static final String NEOFORGE_MAVEN = "https://neoforged.forgecdn.net/releases";
+
     private final Config config;
     private List<VersionInfo> cachedAll;
     private long cachedAt;

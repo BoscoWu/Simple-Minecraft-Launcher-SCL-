@@ -7,6 +7,7 @@ import com.simplemc.launcher.util.Constants;
 import com.simplemc.launcher.util.Downloader;
 import com.simplemc.launcher.util.Http;
 import com.simplemc.launcher.util.Log;
+import com.simplemc.launcher.util.ProxyUtil;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -132,8 +133,9 @@ public final class LoaderInstaller {
     /** 列出 NeoForge 版本 */
     public List<LoaderVersion> listNeoForgeVersions(String mcVersion) {
         List<LoaderVersion> out = new ArrayList<>();
-        // maven.neoforged.net 在国内常连接超时，优先走 BMCLAPI 镜像
+        // 优先 ForgeCDN 备用域名（官方 maven.neoforged.net 国内常超时）
         String[] urls = {
+                VersionManager.NEOFORGE_MAVEN + "/net/neoforged/neoforge/maven-metadata.xml",
                 VersionManager.BMCLAPI_BASE
                         + "/maven/net/neoforged/neoforge/maven-metadata.xml",
                 "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
@@ -284,12 +286,13 @@ public final class LoaderInstaller {
             if (lv == null || lv.isBlank() || "最新".equals(lv)) {
                 lv = latestNeoForgeVersion(mcVersion);
             }
-            installerUrl = "https://maven.neoforged.net/releases/net/neoforged/neoforge/"
+            // ForgeCDN 备用域名（官方 maven.neoforged.net 国内常连接超时）
+            installerUrl = VersionManager.NEOFORGE_MAVEN + "/net/neoforged/neoforge/"
                     + lv + "/neoforge-" + lv + "-installer.jar";
             expectedId = "neoforge-" + lv;
         }
 
-        // 下载安装器（NeoForge 尝试 BMCLAPI 镜像，官方站国内常超时）
+        // 下载安装器
         stage.accept("下载 " + loader.display + " 安装器...");
         Path cache = Constants.DATA_DIR.resolve("cache");
         Files.createDirectories(cache);
@@ -297,11 +300,18 @@ public final class LoaderInstaller {
 
         List<String> installerUrls = new ArrayList<>();
         if (loader == Loader.NEOFORGE) {
+            // 首选 ForgeCDN（快），BMCLAPI 次之，官方最后兜底
+            installerUrls.add(VersionManager.NEOFORGE_MAVEN
+                    + "/net/neoforged/neoforge/" + lv
+                    + "/neoforge-" + lv + "-installer.jar");
             installerUrls.add(VersionManager.BMCLAPI_BASE
                     + "/maven/net/neoforged/neoforge/" + lv
                     + "/neoforge-" + lv + "-installer.jar");
         }
         installerUrls.add(installerUrl);
+        // 去重（installerUrl 可能已经是第一个）
+        installerUrls = installerUrls.stream().distinct().collect(
+                java.util.stream.Collectors.toList());
         Downloader.download(installerUrls, installer, null, null);
 
         // 关键：Forge / NeoForge 的安装器会检查 launcher_profiles.json，
@@ -312,10 +322,20 @@ public final class LoaderInstaller {
 
         // 运行安装器
         stage.accept("运行 " + loader.display + " 安装器（可能需要几分钟）...");
-        // 安装器是独立 JVM，需要显式把代理参数传进去
+
+        // NeoForge 安装器 jar 内部硬编码 maven.neoforged.net（国内常超时），
+        // 直接给 jar 打补丁换成 neoforged.forgecdn.net。
+        if (loader == Loader.NEOFORGE) {
+            int n = InstallerPatcher.patchToForgeCdn(installer);
+            if (n > 0) {
+                stage.accept("已切换到国内可用的下载源");
+            }
+        }
+
         List<String> cmdList = new ArrayList<>();
         cmdList.add(javaBin);
-        cmdList.addAll(com.simplemc.launcher.util.ProxyUtil.jvmArgs());
+        // 安装器是独立 JVM，需要显式把代理参数传进去
+        cmdList.addAll(ProxyUtil.jvmArgs());
         cmdList.add("-jar");
         cmdList.add(installer.toAbsolutePath().toString());
         cmdList.add("--installClient");
@@ -412,13 +432,13 @@ public final class LoaderInstaller {
         if (text.contains("Connect timed out") || text.contains("SocketTimeoutException")) {
             hint.append("连接下载服务器超时。")
                 .append(loader.display)
-                .append(" 安装器需要访问 maven.neoforged.net，")
-                .append("这个域名在部分网络环境下无法连接。\n")
+                .append(" 安装器需要访问 Maven 仓库，")
+                .append("当前网络下这些域名都连不上。\n")
                 .append("\n【解决办法】（任选其一）\n")
                 .append("1. 开代理后重试：「设置 → 代理设置」填 http://127.0.0.1:端口\n")
-                .append("2. 手动安装：从 https://neoforged.net 下载安装器，")
-                .append("双击运行并选择目录\n")
-                .append("   ").append(mcDir.toAbsolutePath()).append("\n")
+                .append("2. 手动安装：下载安装器（任选一个地址）\n")
+                .append("   https://neoforged.forgecdn.net/releases/net/neoforged/neoforge/\n")
+                .append("   双击运行并选择目录：").append(mcDir.toAbsolutePath()).append("\n")
                 .append("3. 改用 Fabric / Quilt（它们用 meta.fabricmc.net，国内可直连）\n");
         } else if (text.contains("launcher profile")) {
             hint.append("缺少 launcher_profiles.json（本启动器应已自动创建）。\n")
@@ -467,8 +487,9 @@ public final class LoaderInstaller {
         String minor = parts.length >= 3 ? parts[2] : "0";
         String base = prefix + "." + minor + ".";
 
-        // 优先 BMCLAPI 镜像
+        // 优先 ForgeCDN 备用域名
         String[] urls = {
+                VersionManager.NEOFORGE_MAVEN + "/net/neoforged/neoforge/maven-metadata.xml",
                 VersionManager.BMCLAPI_BASE
                         + "/maven/net/neoforged/neoforge/maven-metadata.xml",
                 "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
