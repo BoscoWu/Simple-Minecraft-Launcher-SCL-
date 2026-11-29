@@ -38,8 +38,16 @@ public final class InstanceManager {
     /** 创建一个实例 */
     public String createInstance(String baseVersion, String displayName, String loaderType)
             throws Exception {
-        VersionManager vm = new VersionManager(null);
-        JsonNode base = vm.readVersionJson(baseVersion);
+        // 直接用 mcDir 读版本 JSON，不要 new VersionManager(null)：
+        // 后者走 Constants.MC_DIR，如果 InstanceManager 被指定了
+        // 别的目录（测试 / 多实例场景）就会读错地方，
+        // 报「版本 xxx 未安装」。
+        Path baseJson = mcDir.resolve("versions").resolve(baseVersion)
+                .resolve(baseVersion + ".json");
+        if (!Files.isRegularFile(baseJson)) {
+            throw new IllegalStateException("基础版本 " + baseVersion + " 未安装");
+        }
+        JsonNode base = Http.MAPPER.readTree(Files.readAllBytes(baseJson));
 
         String id = makeInstanceId(displayName);
         Path dir = mcDir.resolve("versions").resolve(id);
@@ -172,7 +180,12 @@ public final class InstanceManager {
 
         // 创建实例
         String instanceId = createInstance(baseId, packName, loaderType);
-        Path instanceDir = mcDir.resolve("versions").resolve(instanceId);
+        Path versionDir = mcDir.resolve("versions").resolve(instanceId);
+        // 版本隔离后，游戏读的是 versions/<id>/game，
+        // 所以 mods / config / overrides 都必须放进 game 里，
+        // 放外层游戏根本看不到（之前整合包装完没模组就是这个原因）。
+        Path instanceDir = versionDir.resolve("game");
+        Files.createDirectories(instanceDir);
 
         // 下载 files 列表
         JsonNode files = index.path("files");
@@ -186,67 +199,145 @@ public final class InstanceManager {
         }
 
         stage.accept("下载整合包内容（" + toDownload.size() + " 个文件）...");
-        downloadPackFiles(toDownload, instanceDir);
+        int ok = downloadPackFiles(toDownload, instanceDir, stage);
 
         // 复制 overrides
-        copyOverrides(tempDir, instanceDir, "overrides", stage);
-        copyOverrides(tempDir, instanceDir, "client-overrides", stage);
+        int ov1 = copyOverrides(tempDir, instanceDir, "overrides", stage);
+        int ov2 = copyOverrides(tempDir, instanceDir, "client-overrides", stage);
 
         // 记录实例元信息
         updateInstanceMeta(instanceId, packName, loaderType, mcVersion);
 
-        stage.accept("整合包导入完成: " + packName);
+        int failed = toDownload.size() - ok;
+        if (failed > 0) {
+            stage.accept("整合包导入完成，但 " + failed + " 个文件下载失败（详见日志）");
+            Log.warn("整合包 " + packName + " 有 " + failed + "/"
+                    + toDownload.size() + " 个文件下载失败");
+        } else {
+            stage.accept("整合包导入完成: " + packName
+                    + "（" + ok + " 个文件 + " + (ov1 + ov2) + " 个覆盖文件）");
+        }
+        Log.info("整合包 " + packName + " 安装到 " + instanceDir
+                + "：下载 " + ok + "/" + toDownload.size()
+                + "，overrides " + (ov1 + ov2));
         return instanceId;
     }
 
-    private void downloadPackFiles(List<JsonNode> files, Path instanceDir) throws Exception {
-        if (files.isEmpty()) return;
-        ExecutorService pool = Executors.newFixedThreadPool(10);
+    /**
+     * 下载整合包里的文件。
+     *
+     * <p>之前失败只打个 warn 就过去了，用户看到「导入完成」但模组不全。
+     * 现在统计成功/失败数量并汇报，同时带进度。</p>
+     *
+     * @return 成功下载的文件数
+     */
+    private int downloadPackFiles(List<JsonNode> files, Path instanceDir,
+                                  java.util.function.Consumer<String> stage) {
+        if (files.isEmpty()) return 0;
+
+        int total = files.size();
+        java.util.concurrent.atomic.AtomicInteger done =
+                new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger ok =
+                new java.util.concurrent.atomic.AtomicInteger();
+        List<String> failures = java.util.Collections.synchronizedList(new ArrayList<>());
+
+        ExecutorService pool = Executors.newFixedThreadPool(8);
         List<Future<?>> futures = new ArrayList<>();
+        long t0 = System.currentTimeMillis();
         try {
             for (JsonNode f : files) {
                 String path = f.path("path").asText("");
                 JsonNode downloads = f.path("downloads");
-                if (path.isBlank() || !downloads.isArray() || downloads.isEmpty()) continue;
-                String sha1 = f.path("hashes").path("sha1").asText("");
+                if (path.isBlank() || !downloads.isArray() || downloads.isEmpty()) {
+                    done.incrementAndGet();
+                    continue;
+                }
+                String sha1 = f.path("hashes").asText("");
+                if (sha1.isBlank()) sha1 = f.path("hashes").path("sha1").asText("");
                 List<String> urls = new ArrayList<>();
                 for (JsonNode u : downloads) urls.add(u.asText());
                 Path dest = instanceDir.resolve(path).normalize();
-                if (!dest.startsWith(instanceDir)) continue;   // 防穿越
+                if (!dest.startsWith(instanceDir)) {
+                    done.incrementAndGet();
+                    continue;   // 防穿越
+                }
+                final String fName = dest.getFileName().toString();
+                final String fSha = sha1;
 
                 futures.add(pool.submit(() -> {
                     try {
-                        Downloader.download(urls, dest, null, sha1.isBlank() ? null : sha1);
+                        Files.createDirectories(dest.getParent());
+                        Downloader.download(urls, dest, null, fSha.isBlank() ? null : fSha);
+                        ok.incrementAndGet();
                     } catch (Exception e) {
-                        Log.warn("下载失败 " + path + ": " + e.getMessage());
+                        synchronized (failures) {
+                            failures.add(fName + ": " + e.getMessage());
+                        }
+                        Log.warn("整合包文件下载失败 " + dest + ": " + e.getMessage());
+                    } finally {
+                        int n = done.incrementAndGet();
+                        if (stage != null && (n % 5 == 0 || n == total)) {
+                            stage.accept("下载整合包内容 " + n + "/" + total);
+                        }
                     }
                 }));
             }
-            for (Future<?> f : futures) f.get();
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (Exception e) {
+                    Log.warn("整合包下载任务异常: " + e.getMessage());
+                }
+            }
         } finally {
             pool.shutdownNow();
         }
+
+        long sec = Math.max(1, (System.currentTimeMillis() - t0) / 1000);
+        Log.info("整合包文件下载完毕：" + ok.get() + "/" + total
+                + " 成功，耗时 " + sec + " 秒");
+        if (!failures.isEmpty()) {
+            Log.warn("失败文件（" + failures.size() + " 个）:");
+            for (String s : failures) {
+                Log.warn("  " + s);
+            }
+        }
+        return ok.get();
     }
 
-    private void copyOverrides(Path tempDir, Path instanceDir, String sub,
-                               java.util.function.Consumer<String> stage) throws Exception {
+    /**
+     * 把整合包里的 overrides 目录复制进实例。
+     *
+     * @return 复制了多少个文件
+     */
+    private int copyOverrides(Path tempDir, Path instanceDir, String sub,
+                              java.util.function.Consumer<String> stage) throws Exception {
         Path src = tempDir.resolve(sub);
-        if (!Files.isDirectory(src)) return;
+        if (!Files.isDirectory(src)) return 0;
         stage.accept("复制 " + sub + " 目录...");
+        java.util.concurrent.atomic.AtomicInteger count =
+                new java.util.concurrent.atomic.AtomicInteger();
         try (var s = Files.walk(src)) {
             s.forEach(p -> {
                 try {
                     Path rel = src.relativize(p);
+                    if (rel.toString().isEmpty()) return;
                     Path dst = instanceDir.resolve(rel);
                     if (Files.isDirectory(p)) {
                         Files.createDirectories(dst);
                     } else {
                         Files.createDirectories(dst.getParent());
                         Files.copy(p, dst, StandardCopyOption.REPLACE_EXISTING);
+                        count.incrementAndGet();
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    Log.warn("复制 " + sub + " 失败: " + e.getMessage());
+                }
             });
         }
+        Log.info("已复制 " + sub + "：" + count.get() + " 个文件");
+        return count.get();
     }
 
     /** 导入普通 zip（CurseForge 或通用） */
@@ -284,11 +375,15 @@ public final class InstanceManager {
 
             String instanceId = createInstance(baseId,
                     zip.getFileName().toString().replaceAll("\\.[^.]+$", ""), "");
-            Path instanceDir = mcDir.resolve("versions").resolve(instanceId);
+            // 同样要放进 game 子目录，否则游戏读不到模组
+            Path instanceDir = mcDir.resolve("versions").resolve(instanceId).resolve("game");
+            Files.createDirectories(instanceDir);
 
             stage.accept("解压内容到实例目录...");
             // 跳过安装器本身和清单，避免把 jar 塞进实例根目录
             String installerName = installer == null ? null : installer.getFileName().toString();
+            java.util.concurrent.atomic.AtomicInteger copied =
+                    new java.util.concurrent.atomic.AtomicInteger();
             try (var s = Files.walk(tempDir)) {
                 s.forEach(p -> {
                     try {
@@ -304,11 +399,15 @@ public final class InstanceManager {
                         else {
                             Files.createDirectories(dst.getParent());
                             Files.copy(p, dst, StandardCopyOption.REPLACE_EXISTING);
+                            copied.incrementAndGet();
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception e) {
+                        Log.warn("解压文件失败: " + e.getMessage());
+                    }
                 });
             }
-            stage.accept("导入完成");
+            Log.info("整合包解压 " + copied.get() + " 个文件到 " + instanceDir);
+            stage.accept("导入完成（" + copied.get() + " 个文件）");
             return instanceId;
         } finally {
             deleteTree(tempDir);
@@ -479,34 +578,160 @@ public final class InstanceManager {
         stage.accept("CurseForge 整合包: " + name + "（MC " + mcVersion + "）");
         String baseId = installBase(mcVersion, loaderType, loaderVersion, stage);
         String instanceId = createInstance(baseId, name, loaderType);
-        Path instanceDir = mcDir.resolve("versions").resolve(instanceId);
+        // 版本隔离后游戏读 versions/<id>/game，内容必须放这里
+        Path instanceDir = mcDir.resolve("versions").resolve(instanceId).resolve("game");
+        Files.createDirectories(instanceDir);
 
         // overrides 目录
         copyOverrides(tempDir, instanceDir, "overrides", stage);
 
-        // 记录需要手动下载的模组清单
+        // 按 manifest 的文件列表自动下载模组
         JsonNode files = manifest.path("files");
+        int total = 0, ok = 0;
         if (files.isArray() && !files.isEmpty()) {
-            StringBuilder sb = new StringBuilder();
-            sb.append("# 该整合包包含 ").append(files.size())
-              .append(" 个需要从 CurseForge 下载的文件\n");
-            sb.append("# CurseForge 需要 API Key 才能直接下载，请手动获取后放入 mods 目录\n\n");
-            for (JsonNode f : files) {
-                String projectId = f.path("projectID").asLong() + "";
-                String fileId = f.path("fileID").asLong() + "";
+            total = files.size();
+            stage.accept("下载整合包内容（" + total + " 个文件）...");
+            ok = downloadCurseForgeFiles(files, instanceDir, stage);
+        }
+
+        int failed = total - ok;
+        if (failed > 0) {
+            // 下不下来的才留清单，方便用户手动补
+            writeCurseForgeList(instanceDir, files);
+            stage.accept("整合包导入完成，" + failed + " 个文件未能下载（已生成清单）");
+            Log.warn("CurseForge 整合包 " + name + "：" + failed + "/" + total
+                    + " 个文件下载失败，清单见 curseforge-downloads.txt");
+        } else {
+            stage.accept("整合包导入完成: " + name + "（" + ok + " 个文件）");
+        }
+        Log.info("CurseForge 整合包 " + name + " 安装到 " + instanceDir
+                + "：下载 " + ok + "/" + total);
+        return instanceId;
+    }
+
+    /**
+     * 按 CurseForge 的 CDN 规则下载整合包文件。
+     *
+     * <p>manifest 里只给了 {@code projectID} / {@code fileID}，不直接给下载地址。
+     * CurseForge 的文件 CDN 遵循固定规则（不需要 API Key）：</p>
+     * <pre>
+     * https://edge.forgecdn.net/files/{fileID/1000}/{fileID%1000}/{filename}
+     * </pre>
+     * <p>例如 fileID=4755384、filename=SpecificSlots-1.0.0.jar →
+     * {@code https://edge.forgecdn.net/files/4755/384/SpecificSlots-1.0.0.jar}</p>
+     *
+     * @return 成功下载的数量
+     */
+    private int downloadCurseForgeFiles(JsonNode files, Path instanceDir,
+                                        java.util.function.Consumer<String> stage) {
+        List<JsonNode> list = new ArrayList<>();
+        for (JsonNode f : files) list.add(f);
+
+        int total = list.size();
+        java.util.concurrent.atomic.AtomicInteger done =
+                new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger ok =
+                new java.util.concurrent.atomic.AtomicInteger();
+        List<String> failures = java.util.Collections.synchronizedList(new ArrayList<>());
+
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        List<Future<?>> futures = new ArrayList<>();
+        long t0 = System.currentTimeMillis();
+        try {
+            for (JsonNode f : list) {
+                long fileId = f.path("fileID").asLong(0);
                 String path = f.path("path").asText("");
-                if (path.isBlank()) continue;
-                String url = "https://www.curseforge.com/projects/"
-                        + projectId + "/files/" + fileId;
-                sb.append(path).append("\n  ").append(url).append("\n");
+                if (fileId <= 0 || path.isBlank()) {
+                    done.incrementAndGet();
+                    continue;
+                }
+
+                // path 形如 "mods/xxx.jar"，可能带子目录
+                Path dest = instanceDir.resolve(path).normalize();
+                if (!dest.startsWith(instanceDir)) {
+                    done.incrementAndGet();
+                    continue;   // 防穿越
+                }
+                String fileName = dest.getFileName().toString();
+
+                // 构造 CDN 地址
+                long a = fileId / 1000;
+                long b = fileId % 1000;
+                String encoded = java.net.URLEncoder.encode(fileName,
+                        StandardCharsets.UTF_8).replace("+", "%20");
+                List<String> urls = List.of(
+                        "https://edge.forgecdn.net/files/" + a + "/" + b + "/" + encoded,
+                        "https://mediafilez.forgecdn.net/files/" + a + "/" + b + "/" + encoded
+                );
+
+                // manifest 里若给了 fileSize 可以校验大小，有 sha1 更好
+                String sha1 = f.path("hashes").path("sha1").asText("");
+
+                futures.add(pool.submit(() -> {
+                    try {
+                        Files.createDirectories(dest.getParent());
+                        Downloader.download(urls, dest, null, sha1.isBlank() ? null : sha1);
+                        ok.incrementAndGet();
+                    } catch (Exception e) {
+                        synchronized (failures) {
+                            failures.add(fileName + " (fileID=" + fileId + "): " + e.getMessage());
+                        }
+                        Log.warn("CurseForge 文件下载失败 " + path
+                                + " fileID=" + fileId + ": " + e.getMessage());
+                    } finally {
+                        int n = done.incrementAndGet();
+                        if (stage != null && (n % 5 == 0 || n == total)) {
+                            stage.accept("下载整合包内容 " + n + "/" + total);
+                        }
+                    }
+                }));
+            }
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (Exception e) {
+                    Log.warn("CurseForge 下载任务异常: " + e.getMessage());
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        long sec = Math.max(1, (System.currentTimeMillis() - t0) / 1000);
+        Log.info("CurseForge 文件下载完毕：" + ok.get() + "/" + total
+                + " 成功，耗时 " + sec + " 秒");
+        if (!failures.isEmpty()) {
+            Log.warn("失败文件（" + failures.size() + " 个）:");
+            for (String s : failures) Log.warn("  " + s);
+        }
+        return ok.get();
+    }
+
+    /** 生成手动下载清单（只在下失败时用） */
+    private void writeCurseForgeList(Path instanceDir, JsonNode files) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("# 以下文件未能自动下载，可手动获取后放入对应目录\n");
+            sb.append("# 直接访问给出的链接即可下载（无需 API Key）\n\n");
+            for (JsonNode f : files) {
+                long fileId = f.path("fileID").asLong(0);
+                String path = f.path("path").asText("");
+                if (path.isBlank() || fileId <= 0) continue;
+                Path dest = instanceDir.resolve(path).normalize();
+                if (Files.isRegularFile(dest)) continue;   // 已下载成功的跳过
+                String fileName = dest.getFileName().toString();
+                String encoded = java.net.URLEncoder.encode(fileName,
+                        StandardCharsets.UTF_8).replace("+", "%20");
+                sb.append(path).append("\n  ")
+                  .append("https://edge.forgecdn.net/files/")
+                  .append(fileId / 1000).append("/").append(fileId % 1000)
+                  .append("/").append(encoded).append("\n");
             }
             Files.writeString(instanceDir.resolve("curseforge-downloads.txt"),
                     sb.toString(), StandardCharsets.UTF_8);
-            stage.accept("已生成 CurseForge 下载清单（" + files.size() + " 个文件需手动获取）");
+        } catch (Exception e) {
+            Log.warn("生成下载清单失败: " + e.getMessage());
         }
-
-        stage.accept("整合包导入完成: " + name);
-        return instanceId;
     }
 
     /** 安装基础版本 + 加载器，返回可用的版本 ID */
