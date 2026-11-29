@@ -954,16 +954,37 @@ public final class DownloadPage {
             list.getChildren().setAll(new Label("搜索中..."));
             CompletableFuture.runAsync(() -> {
                 try {
-                    List<Modrinth.Hit> hits;
+                    List<Modrinth.Hit> result;
                     if (mc == null) {
                         // 收藏夹：暂用模组搜索占位
-                        hits = List.of();
+                        result = List.of();
                     } else {
+                        // 版本过滤只是为了缩小范围。
+                        // 如果算出来的版本号不对（例如把 neoforge-21.1.268
+                        // 解析成 21.1.268），搜索结果会是空的 ——
+                        // 所以解析失败时宁可不带版本过滤。
                         String gameVer = config.getString("current_version");
-                        String baseVer = new InstanceManager(Constants.MC_DIR)
+                        String parsed = new InstanceManager(Constants.MC_DIR)
                                 .resolveBaseVersion(gameVer);
-                        hits = Modrinth.search(mc, q, baseVer, null, 20);
+                        final String baseVer;
+                        if (!isPlausibleMcVersion(parsed)) {
+                            Log.warn("解析出的游戏版本不合理（" + parsed
+                                    + "），搜索时不带版本过滤");
+                            baseVer = null;
+                        } else {
+                            baseVer = parsed;
+                        }
+
+                        List<Modrinth.Hit> found = Modrinth.search(mc, q, baseVer, null, 20);
+
+                        // 带版本过滤没结果时，放宽再搜一次
+                        if (found.isEmpty() && baseVer != null) {
+                            Log.info("限定 " + baseVer + " 没有结果，放宽版本条件重试");
+                            found = Modrinth.search(mc, q, null, null, 20);
+                        }
+                        result = found;
                     }
+                    final List<Modrinth.Hit> hits = result;
                     Platform.runLater(() -> {
                         list.getChildren().clear();
                         if (hits.isEmpty()) {
@@ -1175,6 +1196,20 @@ public final class DownloadPage {
 
         card.getChildren().addAll(iconBox, info, action);
         return card;
+    }
+
+    /**
+     * 判断解析出的版本号像不像一个 Minecraft 版本。
+     *
+     * <p>正常形如 {@code 1.21.1}、{@code 1.20}、{@code 26.4-pre-1}。
+     * 如果把加载器版本误当成 MC 版本（例如 {@code 21.1.268}），
+     * 拿去过滤只会得到空结果，这时应该放弃版本过滤。</p>
+     */
+    private static boolean isPlausibleMcVersion(String v) {
+        if (v == null || v.isBlank()) return false;
+        String s = v.trim();
+        // 必须形如 数字.数字[.数字][-xxx]
+        return s.matches("^\\d+\\.\\d+(\\.\\d+)?([-+].*)?$");
     }
 
     private void doDownloadMod(Modrinth.Hit hit, String category) {

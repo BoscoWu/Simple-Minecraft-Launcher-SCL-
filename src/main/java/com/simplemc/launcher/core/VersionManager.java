@@ -155,17 +155,42 @@ public final class VersionManager {
     }
 
     /** 从加载器版本名里剥离后缀，得到原版版本号 */
+    /**
+     * 从加载器版本 ID 里推断出对应的 Minecraft 版本。
+     *
+     * <p>只在读不到版本 JSON 时作为兜底使用。各加载器的 ID 规则不同：</p>
+     * <ul>
+     *   <li>Fabric / Quilt：{@code fabric-loader-0.16.9-1.21.1} → {@code 1.21.1}</li>
+     *   <li>Forge：{@code 1.21.1-forge-52.1.21} → {@code 1.21.1}</li>
+     *   <li>NeoForge：{@code neoforge-21.1.268} → {@code 1.21.1}
+     *       （前两段就是 MC 版本，第三段是 NeoForge 自己的补丁号）</li>
+     *   <li>OptiFine：{@code 1.21.1-OptiFine_HD_U_I6} → {@code 1.21.1}</li>
+     * </ul>
+     */
     public static String stripLoaderSuffix(String id) {
-        if (id == null) return "";
-        // fabric-loader-0.16.9-1.21.1
-        String[] patterns = {
-                "fabric-loader-[^-]+-", "quilt-loader-[^-]+-",
-                "forge-", "neoforge-", "optifine-"
-        };
-        for (String p : patterns) {
-            if (id.matches(p + ".*")) {
-                return id.replaceAll("^" + p, "");
-            }
+        if (id == null || id.isBlank()) return "";
+
+        // Fabric / Quilt: fabric-loader-0.16.9-1.21.1
+        var m = java.util.regex.Pattern
+                .compile("^(?:fabric|quilt)-loader-[^-]+-(.+)$").matcher(id);
+        if (m.find()) return m.group(1);
+
+        // NeoForge: neoforge-21.1.268 -> 1.21.1
+        // 版本号前两段就是 MC 版本
+        m = java.util.regex.Pattern.compile("^neoforge-(\\d+)\\.(\\d+)\\..*$")
+                .matcher(id);
+        if (m.find()) {
+            return "1." + m.group(1) + "." + m.group(2);
+        }
+
+        // Forge / OptiFine: 1.21.1-forge-52.1.21 / 1.21.1-OptiFine_xxx
+        m = java.util.regex.Pattern.compile("^(\\d+\\.\\d+(?:\\.\\d+)?)-.*$")
+                .matcher(id);
+        if (m.find()) return m.group(1);
+
+        // 去掉常见加载器前缀
+        for (String p : new String[]{"forge-", "optifine-", "neoforge-"}) {
+            if (id.startsWith(p)) return id.substring(p.length());
         }
         return id;
     }

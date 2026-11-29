@@ -95,15 +95,29 @@ public final class InstanceManager {
 
     /** 解析实例的真实原版版本 */
     public String resolveBaseVersion(String versionId) {
+        if (versionId == null || versionId.isBlank()) return "";
         try {
-            VersionManager vm = new VersionManager(null);
-            JsonNode j = vm.readVersionJson(versionId);
-            String parent = j.path("inheritsFrom").asText("");
-            if (parent.isBlank()) return versionId;
-            return resolveBaseVersion(parent);
+            // 直接用 mcDir 读，别走 Constants.MC_DIR：
+            // InstanceManager 可能被指定了别的目录，走全局常量会读错地方，
+            // 结果 fallback 到 stripLoaderSuffix 猜出错误的版本号。
+            String current = versionId;
+            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+            while (current != null && !current.isBlank() && seen.add(current)) {
+                Path json = mcDir.resolve("versions").resolve(current)
+                        .resolve(current + ".json");
+                if (!Files.isRegularFile(json)) break;
+                JsonNode j = Http.MAPPER.readTree(Files.readAllBytes(json));
+                String parent = j.path("inheritsFrom").asText("");
+                if (parent.isBlank()) return current;
+                current = parent;
+            }
+            if (current != null && !current.isBlank() && !current.equals(versionId)) {
+                return current;
+            }
         } catch (Exception e) {
-            return VersionManager.stripLoaderSuffix(versionId);
+            Log.warn("解析基版本失败 " + versionId + ": " + e.getMessage());
         }
+        return VersionManager.stripLoaderSuffix(versionId);
     }
 
     // ---------------- 整合包导入 ----------------
