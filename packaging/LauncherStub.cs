@@ -70,8 +70,13 @@ static class Program
 
             var sb = new StringBuilder();
             sb.Append("-Dfile.encoding=UTF-8 ");
-            sb.Append("-Xmx512m ");
+            // 启动器只是界面 + 调度，下载和安装都交给 Python 子进程，
+            // 所以堆可以小一点，减少常驻内存。
+            sb.Append("-Xmx384m ");
+            sb.Append("-Xms64m ");
             sb.Append("-XX:+UseSerialGC ");
+            sb.Append("-XX:TieredStopAtLevel=1 ");   // 少编译热点，启动更快、占内存更少
+            sb.Append("-Dfile.encoding=UTF-8 ");
             sb.Append("\"-Dscl.app.dir=").Append(exeDir).Append("\" ");
             sb.Append("\"-Dscl.data.dir=").Append(dataDir).Append("\" ");
             // 告诉启动器自带的 JRE 在哪；用户没装 Java 时游戏要用它

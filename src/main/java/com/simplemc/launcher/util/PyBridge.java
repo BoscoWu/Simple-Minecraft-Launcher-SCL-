@@ -110,6 +110,16 @@ public final class PyBridge {
     }
 
     /**
+     * 返回 Python 解释器路径。
+     *
+     * <p>供 {@code PythonDownloader} 等需要自己起进程的调用方使用。</p>
+     */
+    public static String pythonExecutable() {
+        isAvailable();
+        return pythonExe;
+    }
+
+    /**
      * 用 Python 解码 WebP 并转成 PNG。
      *
      * @param webpBytes 原始 WebP 数据

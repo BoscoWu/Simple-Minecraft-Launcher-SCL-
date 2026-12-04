@@ -30,3 +30,7 @@ dist/
 *.dmg
 *.deb
 *.AppImage
+
+# ---- Python ----
+__pycache__/
+*.pyc

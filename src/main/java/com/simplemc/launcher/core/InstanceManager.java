@@ -756,16 +756,35 @@ public final class InstanceManager {
      */
     public String installBase(String mcVersion, String loaderType, String loaderVersion,
                                java.util.function.Consumer<String> stage) throws Exception {
-        VanillaInstaller vanilla = new VanillaInstaller(mcDir);
-        VersionManager vm = new VersionManager(null);
-        List<VersionManager.VersionInfo> all = vm.listAllVersions();
-        var target = all.stream().filter(v -> v.id().equals(mcVersion)).findFirst()
-                .orElseThrow(() -> new IllegalStateException("找不到 MC 版本 " + mcVersion));
-        vanilla.install(mcVersion, Http.fetchJson(target.url()),
-                new VanillaInstaller.Progress() {
-                    @Override public void onStage(String s) { stage.accept(s); }
-                    @Override public void onProgress(long c, long t) {}
+        // 优先用 Python（minecraft-launcher-lib）：更快、更省内存，
+        // 而且原版安装的细节（natives、资源、Java 运行时）它都处理好了。
+        boolean usePython = PythonDownloader.hasLauncherLib();
+        if (usePython) {
+            try {
+                stage.accept("（Python 下载器）安装 Minecraft " + mcVersion);
+                PythonDownloader.installVanilla(mcVersion, (msg, cur, total) -> {
+                    if (msg != null && !msg.isBlank()) stage.accept(msg);
                 });
+                Log.info("Python 安装原版完成: " + mcVersion);
+            } catch (Exception e) {
+                Log.warn("Python 安装原版失败，改用 Java 实现: " + e.getMessage());
+                stage.accept("Python 下载失败，改用内置下载器重试...");
+                usePython = false;
+            }
+        }
+
+        if (!usePython) {
+            VanillaInstaller vanilla = new VanillaInstaller(mcDir);
+            VersionManager vm = new VersionManager(null);
+            List<VersionManager.VersionInfo> all = vm.listAllVersions();
+            var target = all.stream().filter(v -> v.id().equals(mcVersion)).findFirst()
+                    .orElseThrow(() -> new IllegalStateException("找不到 MC 版本 " + mcVersion));
+            vanilla.install(mcVersion, Http.fetchJson(target.url()),
+                    new VanillaInstaller.Progress() {
+                        @Override public void onStage(String s) { stage.accept(s); }
+                        @Override public void onProgress(long c, long t) {}
+                    });
+        }
 
         if (loaderType == null || loaderType.isBlank()) {
             return mcVersion;
@@ -776,6 +795,34 @@ public final class InstanceManager {
         JavaManager.JavaInfo java = JavaManager.pickBest(javas,
                 JavaManager.requiredJavaMajor(mcVersion));
         String javaBin = java != null ? java.path() : "java";
+
+        // 加载器也优先走 Python（Fabric/Quilt/Forge 库原生支持；
+        // NeoForge 我们用 forgecdn 源自己实现）
+        if (usePython && !"optifine".equalsIgnoreCase(loaderType)) {
+            try {
+                stage.accept("（Python 下载器）安装 " + loaderType);
+                if ("neoforge".equalsIgnoreCase(loaderType)) {
+                    PythonDownloader.installNeoForge(mcVersion, loaderVersion, javaBin,
+                            (msg, cur, total) -> {
+                                if (msg != null && !msg.isBlank()) stage.accept(msg);
+                            });
+                } else {
+                    PythonDownloader.installLoader(loaderType, mcVersion, loaderVersion,
+                            javaBin, (msg, cur, total) -> {
+                                if (msg != null && !msg.isBlank()) stage.accept(msg);
+                            });
+                }
+                String id = findInstalledLoaderVersion(loaderType, mcVersion, loaderVersion);
+                if (id != null) {
+                    Log.info("Python 安装加载器完成: " + id);
+                    return id;
+                }
+                Log.warn("Python 装完但没找到版本目录，改用 Java 实现");
+            } catch (Exception e) {
+                Log.warn("Python 安装加载器失败，改用 Java 实现: " + e.getMessage());
+                stage.accept("Python 下载失败，改用内置下载器重试...");
+            }
+        }
 
         return switch (loaderType.toLowerCase()) {
             case "fabric" -> li.installFabricLike(LoaderInstaller.Loader.FABRIC,
@@ -788,6 +835,51 @@ public final class InstanceManager {
                     mcVersion, loaderVersion, javaBin, stage);
             default -> mcVersion;
         };
+    }
+
+    /**
+     * 在 versions 目录里找 Python 刚装好的加载器版本 ID。
+     *
+     * <p>各加载器的命名规则不同：
+     * fabric-loader-x.y.z-MC、neoforge-a.b.c、1.21.1-forge-52.1.21。</p>
+     */
+    private String findInstalledLoaderVersion(String loaderType, String mcVersion,
+                                              String loaderVersion) {
+        Path verDir = mcDir.resolve("versions");
+        if (!Files.isDirectory(verDir)) return null;
+        String lt = loaderType.toLowerCase();
+        String lv = loaderVersion == null ? "" : loaderVersion;
+
+        try (var s = Files.list(verDir)) {
+            List<Path> dirs = s.filter(Files::isDirectory).toList();
+            List<String> matches = new ArrayList<>();
+            for (Path d : dirs) {
+                String id = d.getFileName().toString();
+                String low = id.toLowerCase();
+                boolean ok = switch (lt) {
+                    case "fabric" -> low.startsWith("fabric-loader-")
+                            && (lv.isBlank() || low.contains(lv.toLowerCase()))
+                            && low.endsWith("-" + mcVersion.toLowerCase());
+                    case "quilt" -> low.startsWith("quilt-loader-")
+                            && (lv.isBlank() || low.contains(lv.toLowerCase()))
+                            && low.endsWith("-" + mcVersion.toLowerCase());
+                    case "neoforge" -> low.startsWith("neoforge-")
+                            && (lv.isBlank() || low.contains(lv.toLowerCase()));
+                    case "forge" -> low.contains("-forge-")
+                            && low.startsWith(mcVersion.toLowerCase());
+                    default -> false;
+                };
+                if (ok && Files.isRegularFile(d.resolve(id + ".json"))) {
+                    matches.add(id);
+                }
+            }
+            if (matches.isEmpty()) return null;
+            // 多个时取名字最长的（通常带完整版本号）
+            matches.sort((a, b) -> Integer.compare(b.length(), a.length()));
+            return matches.get(0);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void updateInstanceMeta(String instanceId, String name, String loaderType,

@@ -241,10 +241,10 @@ public final class SettingsPage {
                 config.getString("download_threads").isBlank() ? "8"
                         : config.getString("download_threads").replaceAll("\\D", ""));
         if (savedThreads < 1) savedThreads = 8;
-        threadsSpinner = new Spinner<>(1, 32, Math.min(32, savedThreads));
+        threadsSpinner = new Spinner<>(1, 64, Math.min(64, savedThreads));
         threadsSpinner.setEditable(true);
         threadsSpinner.setPrefWidth(100);
-        Label threadHint = new Label("并发连接数，越高越快但网络差时容易失败（推荐 8-16）");
+        Label threadHint = new Label("并发下载数。实测 32 线程约 5 MB/s，低了明显变慢（推荐 32）");
         threadHint.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         threadRow.getChildren().addAll(threadLabel, threadsSpinner, threadHint);
         dlBox.getChildren().add(threadRow);
@@ -258,14 +258,36 @@ public final class SettingsPage {
         downloadSourceCombo = new ComboBox<>();
         downloadSourceCombo.setMaxWidth(Double.MAX_VALUE);
         downloadSourceCombo.getItems().addAll(
-                "官方 CDN（推荐，速度最快）", "BMCLAPI 国内镜像", "自动（先官方后镜像）");
+                "官方 CDN（推荐）", "BMCLAPI 国内镜像");
         String savedSource = config.getString("download_source");
-        downloadSourceCombo.setValue(
-                savedSource == null || savedSource.isBlank()
-                        ? "官方 CDN（推荐，速度最快）" : savedSource);
+        // 兼容旧配置值
+        String pick = "官方 CDN（推荐）";
+        if (savedSource != null && savedSource.toLowerCase().contains("bmcl")) {
+            pick = "BMCLAPI 国内镜像";
+        }
+        downloadSourceCombo.setValue(pick);
         downloadSourceCombo.setPrefWidth(260);
         sourceRow.getChildren().addAll(sourceLabel, downloadSourceCombo);
         dlBox.getChildren().add(sourceRow);
+
+        Label sourceHint = new Label(
+                "官方 CDN 实测更快；BMCLAPI 在部分网络下更稳定但速度偏慢。"
+                + "下载由 Python（minecraft-launcher-lib）执行，不占启动器内存。");
+        sourceHint.setWrapText(true);
+        sourceHint.getStyleClass().add("muted");
+        dlBox.getChildren().add(sourceHint);
+
+        // 下载器状态
+        boolean pyDl = com.simplemc.launcher.core.PythonDownloader.hasLauncherLib();
+        Label dlStatus = new Label(pyDl
+                ? "✓ 当前使用 Python 下载器（更快、更省内存）"
+                : "⚠ 未检测到 minecraft-launcher-lib，将使用内置下载器（较慢）。"
+                  + "可在命令行执行：pip install minecraft-launcher-lib");
+        dlStatus.setWrapText(true);
+        dlStatus.setStyle(pyDl
+                ? "-fx-text-fill: #2e7d32;"
+                : "-fx-text-fill: #b26a00;");
+        dlBox.getChildren().add(dlStatus);
 
         page.getChildren().add(sectionCard("下载设置", dlBox));
 
