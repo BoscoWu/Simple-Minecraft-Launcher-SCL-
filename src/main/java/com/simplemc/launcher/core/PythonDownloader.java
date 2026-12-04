@@ -41,6 +41,103 @@ public final class PythonDownloader {
 
     private static volatile Path scriptPath;
 
+    // ---------------- 进度日志（节流） ----------------
+
+    /** 上次写日志的阶段名 */
+    private static String lastLogStage = "";
+    /** 上次写日志时的进度百分比 */
+    private static int lastLogPercent = -100;
+    /** 上次写日志的时间戳 */
+    private static long lastLogAt = 0;
+    /** 累计写过的进度条数（用于结束统计） */
+    private static int progressLogged = 0;
+    /** 本次下载开始时间 */
+    private static long downloadStart = 0;
+
+    /**
+     * 把下载进度写进日志。
+     *
+     * <p>一次安装会产生几千条进度事件（每个文件一条），全写会撑爆日志。
+     * 所以节流：</p>
+     * <ul>
+     *   <li>阶段变了（比如从「下载库」变成「下载资源」）→ 一定写</li>
+     *   <li>进度增长 ≥ 5% → 写</li>
+     *   <li>距上次写 ≥ 15 秒 → 写</li>
+     * </ul>
+     *
+     * <p>这样日志里能看到完整脉络，又不会变成几万行。</p>
+     */
+    private static synchronized void logProgress(String msg, long cur, long total) {
+        if (msg == null || msg.isBlank()) return;
+
+        // 把消息里的文件哈希/长名字精简一下，日志更好读
+        String stage = normalizeStage(msg);
+        long now = System.currentTimeMillis();
+        int percent = total > 0 ? (int) (cur * 100 / total) : -1;
+
+        boolean stageChanged = !stage.equals(lastLogStage);
+        boolean advanced = percent >= 0 && percent - lastLogPercent >= 5;
+        boolean timedOut = now - lastLogAt >= 15_000;
+
+        if (!stageChanged && !advanced && !timedOut) return;
+
+        lastLogStage = stage;
+        if (percent >= 0) lastLogPercent = percent;
+        lastLogAt = now;
+        progressLogged++;
+
+        StringBuilder sb = new StringBuilder("[下载] ");
+        if (percent >= 0) {
+            sb.append("[").append(percent).append("%] ");
+        }
+        sb.append(stage);
+        if (total > 0) {
+            sb.append("  (").append(cur).append("/").append(total).append(")");
+        }
+        if (downloadStart > 0) {
+            sb.append("   已用 ").append((now - downloadStart) / 1000).append("s");
+        }
+        Log.info(sb.toString());
+    }
+
+    /**
+     * 把进度消息归成「阶段名」。
+     *
+     * <p>库给的原始消息形如 {@code Download 30f55a89...}（每个文件都不同），
+     * 直接当日志阶段会让节流失效，所以去掉后面的具体名字。</p>
+     */
+    private static String normalizeStage(String msg) {
+        String s = msg.trim();
+        // "Download xxx" / "Download Assets" 等都归为「下载文件」类
+        if (s.startsWith("Download ")) {
+            String rest = s.substring("Download ".length()).trim();
+            // 纯哈希（40 位十六进制）→ 资源文件
+            if (rest.matches("^[0-9a-fA-F]{32,}$")) return "下载资源文件";
+            // 带 .jar / .json 等 → 具体文件名，保留扩展名归类
+            if (rest.contains("Assets")) return "下载资源索引";
+            if (rest.contains("Libraries")) return "下载依赖库";
+            return "下载 " + abbreviate(rest, 40);
+        }
+        if (s.startsWith("Install java") || s.startsWith("Install Java")) {
+            return "安装 Java 运行时";
+        }
+        if (s.startsWith("Extract")) return "解压文件";
+        return abbreviate(s, 60);
+    }
+
+    private static String abbreviate(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max) + "...";
+    }
+
+    /** 每次下载开始时重置节流状态 */
+    private static synchronized void resetLogState() {
+        lastLogStage = "";
+        lastLogPercent = -100;
+        lastLogAt = 0;
+        progressLogged = 0;
+        downloadStart = System.currentTimeMillis();
+    }
+
     /**
      * 确保脚本已释放到磁盘。
      */
@@ -116,7 +213,21 @@ public final class PythonDownloader {
 
         request.put("mc_dir", Constants.MC_DIR.toAbsolutePath().toString());
         String json = request.toString();
-        Log.info("Python 下载: " + shorten(json, 300));
+
+        // 重置进度日志状态，并记录本次任务
+        resetLogState();
+        Log.info("[下载] ===== 开始 =====");
+        Log.info("[下载] 操作: " + request.path("action").asText("?"));
+        Log.info("[下载] 下载源: " + downloadSource()
+                + "，并发: " + downloadWorkers());
+        Log.info("[下载] 游戏目录: " + Constants.MC_DIR);
+        if (request.has("mc_version")) {
+            Log.info("[下载] MC 版本: " + request.path("mc_version").asText());
+        }
+        if (request.has("loader_version")
+                && !request.path("loader_version").asText("").isBlank()) {
+            Log.info("[下载] 加载器版本: " + request.path("loader_version").asText());
+        }
 
         ProcessBuilder pb = new ProcessBuilder(exe, "-E", script.toString());
         pb.redirectErrorStream(false);
@@ -168,14 +279,22 @@ public final class PythonDownloader {
                         String msg = ev.path("message").asText("");
                         long cur = ev.path("current").asLong(0);
                         long total = ev.path("total").asLong(0);
+
+                        // 进度写进日志（节流：同阶段每 5% 或每 15 秒一条）
+                        logProgress(msg, cur, total);
+
                         if (progress != null) progress.onProgress(msg, cur, total);
                     }
-                    case "done" -> Log.info("Python 下载完成，耗时 "
-                            + ev.path("elapsed").asText("?") + " 秒");
+                    case "done" -> {
+                        long elapsed = ev.path("elapsed").asLong(0);
+                        Log.info("[下载] ===== 完成，耗时 " + elapsed + " 秒 =====");
+                        Log.info("[下载] 统计: 共处理 " + progressLogged + " 条进度事件");
+                    }
                     case "error" -> {
                         error[0] = ev.path("error").asText("未知错误");
                         String trace = ev.path("trace").asText("");
-                        if (!trace.isBlank()) Log.error("Python 下载出错", 
+                        Log.error("[下载] Python 报错: " + error[0]);
+                        if (!trace.isBlank()) Log.error("[下载] 堆栈", 
                                 new RuntimeException(trace));
                     }
                     default -> {}

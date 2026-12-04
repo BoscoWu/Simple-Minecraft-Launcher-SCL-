@@ -31,7 +31,7 @@ import java.util.concurrent.CompletableFuture;
 public final class DownloadPage {
 
     private static final String[] CATEGORIES = {
-            "游戏", "模组", "整合包", "数据包", "资源包", "光影包", "世界", "收藏夹"
+            "游戏", "模组", "整合包", "数据包", "资源包", "光影包"
     };
     private static final Map<String, String> CATEGORY_ICON = new LinkedHashMap<>();
     static {
@@ -41,8 +41,6 @@ public final class DownloadPage {
         CATEGORY_ICON.put("数据包", "🗂");
         CATEGORY_ICON.put("资源包", "🎨");
         CATEGORY_ICON.put("光影包", "✨");
-        CATEGORY_ICON.put("世界", "🌍");
-        CATEGORY_ICON.put("收藏夹", "⭐");
     }
 
     private final MainWindow window;
@@ -945,7 +943,6 @@ public final class DownloadPage {
             case "数据包" -> Modrinth.Category.DATAPACK;
             case "资源包" -> Modrinth.Category.RESOURCEPACK;
             case "光影包" -> Modrinth.Category.SHADER;
-            case "世界" -> Modrinth.Category.WORLD;
             default -> null;
         };
 
@@ -956,7 +953,6 @@ public final class DownloadPage {
                 try {
                     List<Modrinth.Hit> result;
                     if (mc == null) {
-                        // 收藏夹：暂用模组搜索占位
                         result = List.of();
                     } else {
                         // 版本过滤只是为了缩小范围。
