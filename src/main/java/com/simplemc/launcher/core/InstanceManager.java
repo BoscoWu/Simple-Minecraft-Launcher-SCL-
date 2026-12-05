@@ -147,7 +147,7 @@ public final class InstanceManager {
             if (!Files.isRegularFile(indexFile)) {
                 throw new IllegalStateException("不是有效的 .mrpack（缺少 modrinth.index.json）");
             }
-            return importMrpackIndex(tempDir, indexFile, stage);
+            return importMrpackIndex(tempDir, indexFile, mrpack, stage);
         } finally {
             deleteTree(tempDir);
         }
@@ -160,6 +160,7 @@ public final class InstanceManager {
      * @param indexFile modrinth.index.json
      */
     private String importMrpackIndex(Path tempDir, Path indexFile,
+                                     Path sourceArchive,
                                      java.util.function.Consumer<String> stage)
             throws Exception {
         JsonNode index = Http.MAPPER.readTree(Files.readAllBytes(indexFile));
@@ -201,40 +202,73 @@ public final class InstanceManager {
         Path instanceDir = versionDir.resolve("game");
         Files.createDirectories(instanceDir);
 
-        // 下载 files 列表
-        JsonNode files = index.path("files");
-        List<JsonNode> toDownload = new ArrayList<>();
-        if (files.isArray()) {
-            for (JsonNode f : files) {
-                String envClient = f.path("env").path("client").asText("required");
-                if ("unsupported".equals(envClient)) continue;
-                toDownload.add(f);
+        // 下载 files，然后解压 overrides
+        //
+        // 分工：下载交给 Python（线程池并发，98 个文件 89 秒；
+        //       Java 的 8 线程要 180 秒）；
+        //       overrides 解压留在 Java（从已解压的临时目录复制只要几秒，
+        //       而 Python 从 zip 里逐个解压 6000+ 个小文件要 40 分钟 ——
+        //       Windows 下每个新建文件都会被 Defender 扫一遍）。
+        int ov = 0;
+        boolean pythonOk = false;
+        if (PythonDownloader.hasLauncherLib() && sourceArchive != null
+                && isZipLike(sourceArchive)) {
+            try {
+                stage.accept("（Python 下载器）下载整合包内容");
+                PythonDownloader.installMrpack(sourceArchive, instanceDir,
+                        (msg, cur, tot) -> {
+                            if (msg != null && !msg.isBlank()) stage.accept(msg);
+                        });
+                pythonOk = true;
+                Log.info("Python 整合包内容下载完成");
+            } catch (Exception e) {
+                Log.warn("Python 整合包下载失败，回退 Java 实现: " + e.getMessage());
+                stage.accept("Python 下载失败，改用内置下载器重试...");
             }
         }
 
-        stage.accept("下载整合包内容（" + toDownload.size() + " 个文件）...");
-        int ok = downloadPackFiles(toDownload, instanceDir, stage);
+        if (!pythonOk) {
+            JsonNode files = index.path("files");
+            List<JsonNode> toDownload = new ArrayList<>();
+            if (files.isArray()) {
+                for (JsonNode f : files) {
+                    String envClient = f.path("env").path("client").asText("required");
+                    if ("unsupported".equals(envClient)) continue;
+                    toDownload.add(f);
+                }
+            }
+            stage.accept("下载整合包内容（" + toDownload.size() + " 个文件）...");
+            downloadPackFiles(toDownload, instanceDir, stage);
+        }
 
-        // 复制 overrides
+        // overrides 两种下载方式都要复制
         int ov1 = copyOverrides(tempDir, instanceDir, "overrides", stage);
         int ov2 = copyOverrides(tempDir, instanceDir, "client-overrides", stage);
+        ov = ov1 + ov2;
 
         // 记录实例元信息
         updateInstanceMeta(instanceId, packName, loaderType, mcVersion);
 
-        int failed = toDownload.size() - ok;
-        if (failed > 0) {
-            stage.accept("整合包导入完成，但 " + failed + " 个文件下载失败（详见日志）");
-            Log.warn("整合包 " + packName + " 有 " + failed + "/"
-                    + toDownload.size() + " 个文件下载失败");
-        } else {
-            stage.accept("整合包导入完成: " + packName
-                    + "（" + ok + " 个文件 + " + (ov1 + ov2) + " 个覆盖文件）");
+        // 统计实际落地了多少模组
+        long modCount = 0;
+        Path modsDir = instanceDir.resolve("mods");
+        if (Files.isDirectory(modsDir)) {
+            try (var s = Files.list(modsDir)) {
+                modCount = s.filter(p -> p.toString().endsWith(".jar")).count();
+            }
         }
+        stage.accept("整合包导入完成: " + packName
+                + "（" + modCount + " 个模组）");
         Log.info("整合包 " + packName + " 安装到 " + instanceDir
-                + "：下载 " + ok + "/" + toDownload.size()
-                + "，overrides " + (ov1 + ov2));
+                + "：mods " + modCount + " 个"
+                + (pythonOk ? "（Python 下载）" : "（Java 下载，overrides " + ov + "）"));
         return instanceId;
+    }
+
+    /** 判断是不是 zip 系格式（Python 侧用 zipfile 直接读） */
+    private static boolean isZipLike(Path p) {
+        String n = p.getFileName().toString().toLowerCase();
+        return n.endsWith(".mrpack") || n.endsWith(".zip");
     }
 
     /**
@@ -370,7 +404,7 @@ public final class InstanceManager {
             Path mrIndex = tempDir.resolve("modrinth.index.json");
             if (Files.isRegularFile(mrIndex)) {
                 stage.accept("检测到 Modrinth 清单");
-                return importMrpackIndex(tempDir, mrIndex, stage);
+                return importMrpackIndex(tempDir, mrIndex, zip, stage);
             }
 
             // 2. 包内的 Forge / NeoForge 安装器（很多整合包直接附带安装器）

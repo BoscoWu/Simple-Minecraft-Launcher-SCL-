@@ -358,11 +358,20 @@ public final class PythonDownloader {
         run(req, progress);
     }
 
-    /** 安装 Modrinth 整合包 */
-    public static void installMrpack(Path mrpack, Progress progress) throws Exception {
+    /**
+     * 安装 Modrinth 整合包的文件。
+     *
+     * @param mrpack    整合包文件
+     * @param targetDir 文件落到哪里（版本隔离下是 versions/&lt;id&gt;/game）
+     */
+    public static void installMrpack(Path mrpack, Path targetDir, Progress progress)
+            throws Exception {
         var req = com.simplemc.launcher.util.Http.MAPPER.createObjectNode();
         req.put("action", "install_mrpack");
         req.put("mrpack", mrpack.toAbsolutePath().toString());
+        if (targetDir != null) {
+            req.put("target_dir", targetDir.toAbsolutePath().toString());
+        }
         fillSource(req);
         run(req, progress);
     }

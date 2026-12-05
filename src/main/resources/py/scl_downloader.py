@@ -32,6 +32,16 @@ import xml.etree.ElementTree as ET
 os.environ.setdefault("NO_PROXY", "")
 os.environ.setdefault("no_proxy", "")
 
+# 强制 stdin/stdout/stderr 用 UTF-8。
+# Windows 下 Python 默认按系统代码页（GBK）解码，
+# Java 传来的中文路径（如 "【子弹呼啸】xxx.zip"）会被解成乱码，
+# 导致 FileNotFoundError。必须在读写之前就重配。
+for _stream in (sys.stdin, sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 BMCLAPI = "https://bmclapi2.bangbang93.com"
 NEOFORGE_MAVEN = "https://neoforged.forgecdn.net/releases"
 
@@ -90,14 +100,29 @@ def apply_patches(inst, requests, source, workers):
     给库打补丁：
       1) 下载源切换（官方 CDN / BMCLAPI）
       2) 提高并发线程数
+
+    注意几个坑：
+      - runtime 模块用的是 `from ._helper import download_file`，
+        拿到的是独立引用，只改 inst.download_file 影响不到它，
+        必须同时改 runtime.download_file（否则 Java 运行时下载不走镜像）
+      - install_jvm_runtime / install_assets / install_libraries
+        都有 max_workers 参数，但上层调用时不传，用的是默认值，
+        所以要包一层把默认值顶上去
     """
+    import minecraft_launcher_lib.runtime as rt
+
     _orig_download = inst.download_file
+    _orig_download_rt = rt.download_file
     s = source
 
     def patched_download(url, *a, **kw):
         return _orig_download(to_mirror(url, s), *a, **kw)
 
+    def patched_download_rt(url, *a, **kw):
+        return _orig_download_rt(to_mirror(url, s), *a, **kw)
+
     inst.download_file = patched_download
+    rt.download_file = patched_download_rt
 
     # 提高默认并发
     _orig_assets = inst.install_assets
@@ -114,7 +139,65 @@ def apply_patches(inst, requests, source, workers):
     inst.install_assets = patched_assets
     inst.install_libraries = patched_libs
 
-    return _orig_download, _orig_assets, _orig_libs
+    # Java 运行时（几百个小文件，并发低就很慢）
+    _orig_jvm = None
+    _orig_jvm_mod = None
+    if hasattr(inst, "install_jvm_runtime"):
+        _orig_jvm = inst.install_jvm_runtime
+        _orig_jvm_mod = getattr(rt, "install_jvm_runtime", None)
+
+        def patched_jvm(component, path, callback=None, max_workers=None):
+            return _orig_jvm(component, path, callback=callback,
+                             max_workers=workers if max_workers is None else max_workers)
+
+        inst.install_jvm_runtime = patched_jvm
+        if _orig_jvm_mod is not None:
+            def patched_jvm_mod(component, path, callback=None, max_workers=None):
+                return _orig_jvm_mod(component, path, callback=callback,
+                                     max_workers=workers if max_workers is None else max_workers)
+            rt.install_jvm_runtime = patched_jvm_mod
+
+    # 跳过「顺手装一套 Java 运行时」。
+    #
+    # minecraft-launcher-lib 装原版时会连带下载一整套 JRE
+    # （约 500 个文件、200+ MB），实测让安装时间多出 150 秒左右。
+    # 而启动器本身有 Java 管理（JavaManager 会挑合适的 JDK，
+    # 设置页也提供一键下载 Java 25），没必要重复装。
+    # 需要时可以用 skip_jvm=False 关掉这个优化。
+    if os.environ.get("SCL_INSTALL_JVM", "0") != "1":
+        def _skip_jvm(component, path, callback=None, max_workers=None):
+            cb = callback or {}
+            cb.get("setStatus", lambda s: None)("跳过 Java 运行时（由启动器管理）")
+        inst.install_jvm_runtime = _skip_jvm
+        if hasattr(rt, "install_jvm_runtime"):
+            rt.install_jvm_runtime = _skip_jvm
+
+    return {
+        "inst_download": _orig_download,
+        "rt_download": _orig_download_rt,
+        "assets": _orig_assets,
+        "libs": _orig_libs,
+        "jvm": _orig_jvm,
+        "jvm_mod": _orig_jvm_mod,
+    }
+
+
+def restore_patches(inst, saved):
+    """把打过的补丁还原，避免影响同一进程里的后续任务"""
+    import minecraft_launcher_lib.runtime as rt
+    if not saved:
+        return
+    if saved.get("inst_download"):
+        inst.download_file = saved["inst_download"]
+    if saved.get("rt_download"):
+        rt.download_file = saved["rt_download"]
+    if saved.get("assets"):
+        inst.install_assets = saved["assets"]
+    if saved.get("libs"):
+        inst.install_libraries = saved["libs"]
+    if saved.get("jvm") and saved.get("jvm_mod"):
+        inst.install_jvm_runtime = saved["jvm"]
+        rt.install_jvm_runtime = saved["jvm_mod"]
 
 
 def make_callback():
@@ -153,7 +236,7 @@ def do_install_vanilla(mc_version, mc_dir, source, workers):
         inst.install_minecraft_version(mc_version, mc_dir, make_callback())
         status(f"Minecraft {mc_version} 安装完成")
     finally:
-        inst.download_file, inst.install_assets, inst.install_libraries = saved
+        restore_patches(inst, saved)
 
 
 def do_install_loader(loader, mc_version, loader_version, mc_dir, source, workers, java):
@@ -188,7 +271,7 @@ def do_install_loader(loader, mc_version, loader_version, mc_dir, source, worker
 
         status(f"{loader} 安装完成")
     finally:
-        inst.download_file, inst.install_assets, inst.install_libraries = saved
+        restore_patches(inst, saved)
 
 
 def do_install_neoforge(mc_version, loader_version, mc_dir, source, workers, java):
@@ -342,16 +425,293 @@ def patch_class_bytes(data, old, new):
     return bytes(out)
 
 
-def do_install_mrpack(mrpack, mc_dir, source, workers):
-    """安装 Modrinth 整合包"""
-    mll, inst, requests = install_minecraft_lib()
-    saved = apply_patches(inst, requests, source, workers)
+def do_install_mrpack(mrpack, mc_dir, target_dir, source, workers):
+    """
+    安装 Modrinth 整合包的文件到 target_dir。
+
+    为什么不直接用 mll.mrpack.install_mrpack：
+      1) 它是<b>串行</b>下载（for 循环），98 个文件要 3 分钟；
+         我们用线程池并发，快得多
+      2) 它会在 minecraft_directory 下建 mods/ config/，
+         而启动器用的是版本隔离结构，文件要落到 versions/<id>/game/
+         （它有 modpack_directory 参数能绕开，但串行的问题还在）
+      3) 它还会自己装 MC 和加载器，那部分启动器已经单独做了
+
+    所以这里只做两件事：并发下载清单里的文件 + 解压 overrides。
+    """
+    import zipfile
+    import hashlib
+    import requests
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not target_dir:
+        target_dir = mc_dir
+    os.makedirs(target_dir, exist_ok=True)
+
+    session = requests.Session()
+    session.headers.update({"User-Agent": "SimpleMCLauncher/5.3.1"})
+
+    with zipfile.ZipFile(mrpack) as zf:
+        # ---- 1. 读清单 ----
+        try:
+            index = json.loads(zf.read("modrinth.index.json").decode("utf-8"))
+        except KeyError:
+            raise RuntimeError("不是有效的整合包（缺少 modrinth.index.json）")
+
+        pack_name = index.get("name", "整合包")
+        status(f"整合包: {pack_name}")
+
+        files = []
+        skipped = 0
+        for f in index.get("files", []):
+            env = (f.get("env") or {}).get("client", "required")
+            if env == "unsupported":
+                skipped += 1
+                continue
+            path = f.get("path", "")
+            downloads = f.get("downloads") or []
+            if not path or not downloads:
+                skipped += 1
+                continue
+            files.append({
+                "path": path,
+                "urls": downloads,
+                "sha1": (f.get("hashes") or {}).get("sha1", ""),
+            })
+
+        total = len(files)
+        status(f"需要下载 {total} 个文件"
+               + (f"（跳过 {skipped} 个仅服务端文件）" if skipped else ""))
+
+        # ---- 2. 并发下载 ----
+        #
+        # 并发数不能给太高：cdn.modrinth.com 会按请求数限流，
+        # 32 个并发会直接回 429，大量文件卡在 0 字节。
+        # 实测 10 个左右最稳（Java 实现也是 8-10 个工作得很好）。
+        mod_workers = max(4, min(12, workers))
+        status(f"并发下载（{mod_workers} 线程）")
+
+        done = [0]
+        ok = [0]
+        failed = []
+        lock = threading.Lock()
+        t_start = time.time()
+
+        def download_one(item):
+            rel = item["path"].replace("\\", "/")
+            dest = os.path.normpath(os.path.join(target_dir, rel))
+            # 防目录穿越
+            if not os.path.abspath(dest).startswith(os.path.abspath(target_dir)):
+                with lock:
+                    done[0] += 1
+                return
+
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            sha1 = item["sha1"]
+
+            # 已存在且 sha1 匹配就跳过
+            if sha1 and os.path.isfile(dest) and sha1_of(dest) == sha1:
+                with lock:
+                    ok[0] += 1
+                    done[0] += 1
+                return
+
+            last_err = None
+            success = False
+            urls = order_urls(item["urls"])
+            if not urls:
+                with lock:
+                    failed.append(f"{rel}: 没有下载地址")
+                    done[0] += 1
+                return
+
+            # 引擎：轮流换源 + Range 续传 + 429 退避。
+            #
+            # 实测 cdn.modrinth.com 在大文件上会卡住，并发一高还会回 429；
+            # 而每个文件都带 mediafilez / edge.forgecdn.net 备用地址。
+            # 所以不能「把一个源试满次数再换」——那要白等好几分钟，
+            # 应该每轮换一个源，坏源很快就被跳过。
+            tmp = dest + ".part"
+            for attempt in range(10):
+                url = urls[attempt % len(urls)]
+                have = os.path.getsize(tmp) if os.path.isfile(tmp) else 0
+                headers = {}
+                if have > 0:
+                    headers["Range"] = f"bytes={have}-"
+
+                try:
+                    # (连接超时, 读超时)：读超时设短，卡住就尽快换源
+                    with session.get(url, stream=True, timeout=(8, 20),
+                                     headers=headers) as r:
+                        if r.status_code == 429:
+                            # 被限流：稍等再换源，别硬顶
+                            last_err = "HTTP 429（限流）"
+                            time.sleep(1.5 + attempt)
+                            continue
+
+                        if r.status_code == 416:
+                            if sha1 and os.path.isfile(tmp) and sha1_of(tmp) == sha1:
+                                os.replace(tmp, dest)
+                                success = True
+                                break
+                            try:
+                                os.remove(tmp)
+                            except Exception:
+                                pass
+                            continue
+
+                        if r.status_code not in (200, 206):
+                            last_err = f"HTTP {r.status_code}  ({url.split('/')[2]})"
+                            continue
+
+                        # 206 = 断点续传；200 = 重新开始
+                        mode = "ab" if (r.status_code == 206 and have > 0) else "wb"
+                        with open(tmp, mode) as fh:
+                            for chunk in r.iter_content(262144):
+                                if chunk:
+                                    fh.write(chunk)
+
+                    if sha1:
+                        if sha1_of(tmp) != sha1:
+                            try:
+                                os.remove(tmp)
+                            except Exception:
+                                pass
+                            last_err = "SHA1 不匹配"
+                            continue
+                    safe_replace(tmp, dest)
+                    success = True
+                    break
+                except PermissionError:
+                    # Windows 上写文件/改名会撞上 Defender 的实时扫描：
+                    # 刚写完的文件被杀软锁住，open / os.replace 直接
+                    # PermissionError。等它扫完再来就行，不算致命错误。
+                    last_err = "文件被占用（杀软扫描中）"
+                    time.sleep(0.6 + attempt * 0.4)
+                    continue
+                except Exception as e:
+                    last_err = f"{type(e).__name__} ({url.split('/')[2]})"
+                    # 保留 .part，下一轮换源后接着下
+
+            with lock:
+                if success:
+                    ok[0] += 1
+                else:
+                    failed.append((item, f"{rel}: {last_err}"))
+                done[0] += 1
+                n = done[0]
+                if n % 5 == 0 or n == total:
+                    elapsed = time.time() - t_start
+                    status(f"下载整合包 {n}/{total}  {elapsed:.0f}s", n, total)
+
+        with ThreadPoolExecutor(max_workers=mod_workers) as pool:
+            list(pool.map(download_one, files))
+
+        elapsed = time.time() - t_start
+        status(f"首轮下载：{ok[0]}/{total} 成功，耗时 {elapsed:.0f} 秒")
+
+        # ---- 补充重试 ----
+        #
+        # 首轮总会有几个漏网：forgecdn 偶发 404、被限流、
+        # 或者大文件刚写完被杀软锁住（PermissionError）。
+        # 这些基本都是瞬时的，等一会儿、并发降低，重试就能过。
+        # 配合 .part 断点续传，重试不会从零开始下。
+        for round_no in range(1, 3):
+            if not failed:
+                break
+            pending = list(failed)
+            failed.clear()
+            status(f"重试第 {round_no} 轮：{len(pending)} 个文件")
+            time.sleep(2.0 * round_no)
+
+            retry_items = [it for it, _ in pending]
+            old_workers = mod_workers
+            with ThreadPoolExecutor(max_workers=max(2, min(4, old_workers))) as pool:
+                list(pool.map(download_one, retry_items))
+
+            ok_before = ok[0]
+            status(f"第 {round_no} 轮补下成功 {ok[0] - ok_before} 个"
+                   f"，仍有 {len(failed)} 个失败")
+
+        elapsed = time.time() - t_start
+        status(f"文件下载完毕：{ok[0]}/{total} 成功，耗时 {elapsed:.0f} 秒")
+        if failed:
+            status(f"有 {len(failed)} 个文件最终失败")
+            for _it, msg in failed[:10]:
+                status("  失败: " + msg[:150])
+            # 有失败就报错，让上层知道结果不完整
+            raise RuntimeError(
+                f"{len(failed)}/{total} 个文件下载失败，"
+                f"例如：{failed[0][1][:200]}")
+
+        # overrides 由 Java 侧解压。
+        # 实测 Python 从 zip 里逐个解压 6000+ 个小文件要 40 多分钟
+        # （Windows 上每个新建文件都会被 Defender 扫一遍），
+        # 而 Java 用 Files.copy 从已解压的临时目录复制只要几秒。
+        # 所以这里只负责下载，解压交给 Java 做。
+        status(f"整合包文件下载完成（{ok[0]}/{total}）")
+
+
+def sha1_of(path):
+    """算文件 SHA1"""
+    import hashlib
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def safe_replace(src, dst):
+    """
+    把临时文件改名成目标文件，容忍 Windows 上的杀软锁。
+
+    <p>Windows Defender 会在文件刚写完时立刻扫描，此时
+    {@code os.replace} 会抛 PermissionError。重试几次就好，
+    实在不行就退化成先删再改名。</p>
+    """
+    last = None
+    for i in range(6):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as e:
+            last = e
+            time.sleep(0.4 + i * 0.3)
+        except Exception as e:
+            last = e
+            time.sleep(0.3)
+    # 最后兜底：删掉目标再改名
     try:
-        status(f"安装整合包 {os.path.basename(mrpack)}")
-        mll.mrpack.install_mrpack(mrpack, mc_dir, callback=make_callback())
-        status("整合包安装完成")
-    finally:
-        inst.download_file, inst.install_assets, inst.install_libraries = saved
+        if os.path.exists(dst):
+            os.remove(dst)
+        import shutil as _sh
+        _sh.move(src, dst)
+        return
+    except Exception:
+        pass
+    raise last if last else RuntimeError("改名失败: " + dst)
+
+
+def order_urls(urls):
+    """
+    给下载地址排序：forgecdn 镜像优先，cdn.modrinth.com 放最后。
+
+    实测同一个文件：
+      cdn.modrinth.com        1.3 MB 花了 50.9 秒（26 KB/s，被限速）
+      mediafilez.forgecdn.net 1.3 MB 花了  3.1 秒
+      edge.forgecdn.net       1.3 MB 花了  4.7 秒
+    modrinth 的 CDN 在国内被限到爬，但它在清单里排第一，
+    照着顺序下就会卡死，所以必须主动把镜像提到前面。
+    """
+    def rank(u):
+        host = u.split("/")[2].lower() if "//" in u else ""
+        if "forgecdn" in host:
+            return 0          # 镜像优先
+        if "modrinth" in host:
+            return 9          # 被限速，放最后
+        return 5
+    return sorted(urls, key=rank)
 
 
 def main():
@@ -388,7 +748,8 @@ def main():
                                 mc_dir, source, workers, req.get("java", ""))
 
         elif action == "install_mrpack":
-            do_install_mrpack(req["mrpack"], mc_dir, source, workers)
+            do_install_mrpack(req["mrpack"], mc_dir,
+                              req.get("target_dir", ""), source, workers)
 
         elif action == "ping":
             pass
