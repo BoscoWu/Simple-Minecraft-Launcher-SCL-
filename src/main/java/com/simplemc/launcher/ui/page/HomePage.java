@@ -353,39 +353,15 @@ public final class HomePage {
         }
         com.simplemc.launcher.util.Log.info("该版本需要 Java " + required);
         List<JavaManager.JavaInfo> javas = JavaManager.detectAll();
-        JavaManager.JavaInfo java = JavaManager.pickBest(javas, required);
+        JavaManager.JavaInfo java = pickUserJava(javas, required);
         if (java == null) {
             // 没有满足要求的 Java —— 主动询问并自动下载，
             // 不把用户丢到设置页自己找。
             int need = required;
-            javafx.scene.control.Alert ask = new javafx.scene.control.Alert(
-                    javafx.scene.control.Alert.AlertType.CONFIRMATION);
-            ask.setTitle("需要 Java " + need);
-            ask.setHeaderText("这个版本需要 Java " + need + "，当前没有可用的");
-            ask.setContentText("要现在自动下载安装吗？（约 150 MB，从 Adoptium 官方下载）\n\n"
-                    + "也可以点「取消」，之后到「设置 → Java」手动安装。");
-            ask.initOwner(window.stage());
-            var pick = ask.showAndWait();
-            if (pick.isEmpty() || pick.get() != javafx.scene.control.ButtonType.OK) return;
-
-            CompletableFuture.runAsync(() -> {
-                try {
-                    window.setProgress("正在下载 Java " + need + "...", 0.3, "");
-                    JavaManager.install(need, s -> Platform.runLater(() ->
-                            window.setProgress(s, 0.5, "")));
-                    Platform.runLater(() -> {
-                        window.setProgress("Java 安装完成", 1.0, "100%");
-                        showInfo("Java " + need + " 安装完成，请再点一次「启动游戏」。");
-                    });
-                } catch (Exception e) {
-                    com.simplemc.launcher.util.Log.error("Java 安装失败", e);
-                    Platform.runLater(() -> {
-                        window.setProgress("安装失败", 0, "0%");
-                        showError("Java 安装失败",
-                                e.getMessage() + "\n\n可到「设置 → Java」重试。");
-                    });
-                }
-            });
+            showJavaMissingError("需要 Java " + need,
+                    "这个版本需要 Java " + need + "，当前没有可用的。\n\n"
+                    + "点下面的按钮会自动下载安装（约 150 MB，从 Adoptium 官方源），"
+                    + "装完再点一次「启动游戏」即可。", need);
             return;
         }
 
@@ -745,10 +721,44 @@ public final class HomePage {
     }
 
     /**
+     * 选一个 Java：用户在设置里手动指定的优先，否则自动挑。
+     *
+     * <p>之前设置页的下拉框只是摆设 —— 选了不保存，启动时也不用，
+     * 用户指定的 Java 完全没生效。现在优先用配置里的 {@code java_path}，
+     * 只有它不存在、跑不起来、或主版本低于要求时才回退到自动挑选。</p>
+     */
+    private JavaManager.JavaInfo pickUserJava(List<JavaManager.JavaInfo> all, int required) {
+        String saved = config.getString("java_path");
+        if (saved != null && !saved.isBlank()) {
+            try {
+                if (java.nio.file.Files.isRegularFile(java.nio.file.Path.of(saved))) {
+                    JavaManager.JavaInfo chosen = JavaManager.probe(saved);
+                    if (chosen != null && chosen.major() >= required) {
+                        com.simplemc.launcher.util.Log.info(
+                                "使用用户指定的 Java: " + saved + "（Java " + chosen.major() + "）");
+                        return chosen;
+                    }
+                    if (chosen != null) {
+                        com.simplemc.launcher.util.Log.warn(
+                                "用户指定的 Java 是 " + chosen.major() + "，"
+                                + "但该版本需要 " + required + "，改用自动挑选");
+                    }
+                } else {
+                    com.simplemc.launcher.util.Log.warn(
+                            "配置里的 java_path 已不存在: " + saved);
+                }
+            } catch (Exception e) {
+                com.simplemc.launcher.util.Log.warn(
+                        "检查用户指定的 Java 失败: " + e.getMessage());
+            }
+        }
+        return JavaManager.pickBest(all, required);
+    }
+
+    /**
      * 从「该版本需要 Java 25，当前选的是 Java 21」里取出 25。
      */
-    private static int extractNeedJava(String msg) {
-        try {
+    private static int extractNeedJava(String msg) {        try {
             var m = java.util.regex.Pattern
                     .compile("该版本需要 Java\\s*(\\d+)").matcher(msg);
             if (m.find()) return Integer.parseInt(m.group(1));

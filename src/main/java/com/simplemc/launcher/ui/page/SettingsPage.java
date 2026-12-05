@@ -315,15 +315,35 @@ public final class SettingsPage {
         javaCombo = new ComboBox<>();
         javaCombo.setPrefWidth(420);
         HBox.setHgrow(javaCombo, Priority.ALWAYS);
+
+        // 选了就记住：把显示文本反查成路径存进配置。
+        // 之前这个下拉框只是摆设 —— 选了不保存，启动时也不会用。
+        javaCombo.valueProperty().addListener((o, oldV, newV) -> {
+            if (newV == null) return;
+            String path = javaPathByLabel(newV);
+            if (path == null) return;
+            config.set("java_path", path);
+            config.save();
+            Log.info("已记住 Java 选择: " + path);
+        });
         Button detectBtn = new Button("重新检测");
         detectBtn.getStyleClass().add("btn-default");
         detectBtn.setOnAction(e -> detectJava());
-        javaRow.getChildren().addAll(new Label("Java 路径:"), javaCombo, detectBtn);
+
+        // 手动指定一个 java 可执行文件（自动检测漏掉的自定义安装位置）
+        Button browseBtn = new Button("选择电脑上的 Java");
+        browseBtn.getStyleClass().add("btn-default");
+        browseBtn.setTooltip(new javafx.scene.control.Tooltip(
+                "手动选一个 java.exe / java，例如自定义目录里安装的 JDK"));
+        browseBtn.setOnAction(e -> chooseJavaManually());
+
+        javaRow.getChildren().addAll(
+                new Label("Java 路径:"), javaCombo, detectBtn, browseBtn);
 
         HBox javaInstallRow = new HBox(8);
         javaInstallRow.setAlignment(Pos.CENTER_LEFT);
         ComboBox<Integer> majorCombo = new ComboBox<>();
-        majorCombo.getItems().addAll(8, 11, 17, 21);
+        majorCombo.getItems().addAll(8, 11, 17, 21, 25);
         majorCombo.setValue(21);
         Button installJavaBtn = new Button("下载安装 Java");
         installJavaBtn.getStyleClass().add("btn-primary");
@@ -331,8 +351,14 @@ public final class SettingsPage {
         javaInstallRow.getChildren().addAll(
                 new Label("安装版本:"), majorCombo, installJavaBtn);
 
-        javaBox.getChildren().addAll(javaRow, javaInstallRow);
-        page.getChildren().add(sectionCard("Java 运行时", javaBox));
+        Label javaHint = new Label(
+                "游戏启动时会自动挑合适的 Java。如果列表里没有你要的版本，"
+                + "点「选择电脑上的 Java」手动指过去。");
+        javaHint.setWrapText(true);
+        javaHint.getStyleClass().add("muted");
+
+        javaBox.getChildren().addAll(javaRow, javaInstallRow, javaHint);
+        page.getChildren().add(sectionCard("Java 选择", javaBox));
 
         // ---------- 启动器更新 ----------
         VBox updateBox = new VBox(10);
@@ -428,25 +454,124 @@ public final class SettingsPage {
 
     // ---------------- 操作 ----------------
 
+    /** 最近一次检测到的 Java 列表，用来把下拉框的显示文本反查回路径 */
+    private volatile List<JavaManager.JavaInfo> knownJavas = java.util.List.of();
+
+    /** 下拉框显示文本 → java 路径；找不到返回 null */
+    private String javaPathByLabel(String label) {
+        if (label == null) return null;
+        for (JavaManager.JavaInfo j : knownJavas) {
+            if (j.toString().equals(label)) return j.path();
+        }
+        // 手动选的路径可能不在列表里，但显示文本里带路径
+        if (label.contains(java.io.File.separator)) {
+            int idx = label.indexOf("  ");
+            String tail = idx > 0 ? label.substring(idx).trim() : label.trim();
+            if (tail.contains(java.io.File.separator)) return tail;
+        }
+        return null;
+    }
+
     private void detectJava() {
         javaCombo.getItems().clear();
         CompletableFuture.runAsync(() -> {
             List<JavaManager.JavaInfo> list = JavaManager.detectAll();
             Platform.runLater(() -> {
+                knownJavas = list;
                 if (list.isEmpty()) {
                     javaCombo.getItems().add("未检测到 Java，请先安装");
-                } else {
-                    for (JavaManager.JavaInfo j : list) {
-                        javaCombo.getItems().add(j.toString());
-                    }
-                    javaCombo.getSelectionModel().selectFirst();
+                    return;
                 }
+                for (JavaManager.JavaInfo j : list) {
+                    javaCombo.getItems().add(j.toString());
+                }
+                // 配置里记住的那个优先选中，否则选第一个
+                String saved = config.getString("java_path");
+                boolean selected = false;
+                if (saved != null && !saved.isBlank()) {
+                    for (JavaManager.JavaInfo j : list) {
+                        if (j.path().equalsIgnoreCase(saved)) {
+                            javaCombo.getSelectionModel().select(j.toString());
+                            selected = true;
+                            break;
+                        }
+                    }
+                }
+                if (!selected) javaCombo.getSelectionModel().selectFirst();
             });
         });
     }
 
-    private void installJava(Integer major) {
-        if (major == null) return;
+    /**
+     * 让用户手动选一个 java 可执行文件。
+     *
+     * <p>自动检测只扫常见安装位置和 PATH，装在 D 盘自定义目录、
+     * 或者用 scoop / 解压版的人就找不到。选完会做一次可用性检查，
+     * 再存进配置，之后启动游戏优先用它。</p>
+     */
+    private void chooseJavaManually() {
+        javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
+        fc.setTitle("选择 java 可执行文件");
+        fc.setInitialDirectory(new java.io.File(System.getProperty("user.home")));
+
+        if (com.simplemc.launcher.util.Constants.isWindows()) {
+            fc.getExtensionFilters().addAll(
+                    new javafx.stage.FileChooser.ExtensionFilter(
+                            "Java 可执行文件", "java.exe", "javaw.exe"),
+                    new javafx.stage.FileChooser.ExtensionFilter("所有文件", "*.*"));
+        }
+
+        java.io.File picked = fc.showOpenDialog(window.stage());
+        if (picked == null) return;
+
+        java.nio.file.Path exe = picked.toPath();
+        String name = exe.getFileName().toString().toLowerCase();
+        if (!name.equals("java") && !name.equals("java.exe")
+                && !name.equals("javaw") && !name.equals("javaw.exe")) {
+            alert(Alert.AlertType.WARNING,
+                    "选的文件不像 java 可执行文件（应为 java 或 java.exe）。\n"
+                    + "已选：" + exe.getFileName());
+            return;
+        }
+
+        // 后台验证：能不能跑、主版本多少、模块全不全
+        CompletableFuture.runAsync(() -> {
+            JavaManager.JavaInfo info;
+            try {
+                info = JavaManager.probe(exe.toAbsolutePath().toString());
+            } catch (Exception e) {
+                info = null;
+            }
+            final JavaManager.JavaInfo result = info;
+            Platform.runLater(() -> {
+                if (result == null) {
+                    alert(Alert.AlertType.ERROR,
+                            "这个文件无法运行或不是有效的 Java：\n" + exe
+                            + "\n\n可以试着在命令行执行 \"" + exe + " -version\" 看具体报错。");
+                    return;
+                }
+
+                // 存进配置，并把它加进下拉列表选中
+                config.set("java_path", exe.toAbsolutePath().toString());
+                config.save();
+                String label = result.toString();
+                if (!javaCombo.getItems().contains(label)) {
+                    javaCombo.getItems().add(0, label);
+                }
+                javaCombo.getSelectionModel().select(label);
+
+                String extra = JavaManager.usableForGame(result)
+                        ? ""
+                        : "\n\n注意：这个 Java 缺少部分模块（可能是精简过的运行时），"
+                          + "启动部分整合包可能失败。";
+                alert(Alert.AlertType.INFORMATION,
+                        "已设置为：" + exe + "\n" + label + extra);
+                Log.info("用户手动指定 Java: " + exe);
+            });
+        });
+    }
+
+    private void installJava(Integer major) {        if (major == null) return;
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
                 "将下载安装 Java " + major + "（约 180MB），是否继续？",
                 ButtonType.YES, ButtonType.NO);

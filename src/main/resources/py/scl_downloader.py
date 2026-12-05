@@ -43,17 +43,40 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
         pass
 
 BMCLAPI = "https://bmclapi2.bangbang93.com"
+
+# 可用的国内镜像，按优选顺序。两个 BMCLAPI 端点互为备份，
+# 一个被限流（429）或挂掉时换另一个。
+MIRROR_BASES = [
+    "https://bmclapi2.bangbang93.com",
+    "https://bmclapi.bangbang93.com",
+]
+
 NEOFORGE_MAVEN = "https://neoforged.forgecdn.net/releases"
 
-# 镜像改写规则：官方前缀 -> BMCLAPI 前缀
+# 官方前缀 -> 各自的镜像相对路径（空前缀表示直接用镜像根）
+_OFFICIAL_PREFIXES = [
+    ("https://launchermeta.mojang.com", ""),
+    ("https://piston-meta.mojang.com", ""),
+    ("https://launcher.mojang.com", "/launcher"),
+    ("https://resources.download.minecraft.net", "/assets"),
+    ("https://libraries.minecraft.net", "/maven"),
+]
+
+# 镜像改写规则：官方前缀 -> BMCLAPI 前缀（第一个镜像，供旧代码使用）
 MIRROR_RULES = [
-    ("https://launchermeta.mojang.com", BMCLAPI),
-    ("https://piston-meta.mojang.com", BMCLAPI),
-    ("https://launcher.mojang.com", BMCLAPI + "/launcher"),
-    ("https://resources.download.minecraft.net", BMCLAPI + "/assets"),
-    ("https://libraries.minecraft.net", BMCLAPI + "/maven"),
+    (official, MIRROR_BASES[0] + suffix)
+    for official, suffix in _OFFICIAL_PREFIXES
+] + [
     ("https://maven.neoforged.net/releases", NEOFORGE_MAVEN),
 ]
+
+
+def mirror_urls(url, base):
+    """把官方 URL 换成指定镜像；不可镜像时返回 None"""
+    for official, suffix in _OFFICIAL_PREFIXES:
+        if url.startswith(official):
+            return url.replace(official, base + suffix, 1)
+    return None
 
 
 def emit(obj):
@@ -76,11 +99,17 @@ def to_mirror(url, source):
     if not url:
         return url
     if source == "bmclapi":
-        for official, mirror in MIRROR_RULES:
-            if url.startswith(official):
-                return url.replace(official, mirror, 1)
+        # 用第一个镜像；下载失败的地址由库的重试逻辑再换（见 apply_patches）
+        for base in MIRROR_BASES:
+            m = mirror_urls(url, base)
+            if m:
+                return m
     elif source == "official":
         # 官方源：把已知镜像地址换回官方
+        for base in MIRROR_BASES:
+            for official, suffix in _OFFICIAL_PREFIXES:
+                if url.startswith(base + suffix) and suffix:
+                    return url.replace(base + suffix, official, 1)
         for official, mirror in MIRROR_RULES:
             if url.startswith(mirror):
                 return url.replace(mirror, official, 1)

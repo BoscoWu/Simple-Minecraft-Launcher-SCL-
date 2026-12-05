@@ -1129,23 +1129,20 @@ public final class DownloadPage {
         if (hit.iconUrl() != null && !hit.iconUrl().isBlank()) {
             final String iconUrl = hit.iconUrl();
             CompletableFuture.runAsync(() -> {
+                boolean acquired = false;
                 try {
+                    // 限制同时加载的图标数，避免一次搜索就把连接打满
+                    IMG_SLOTS.acquire();
+                    acquired = true;
+
                     byte[] data = loadImageBytes(iconUrl);
                     if (data == null || data.length == 0) {
                         Log.warn("图标下载失败: " + iconUrl);
                         return;
                     }
 
-                    // Modrinth 图标是 WebP，JavaFX 的 Image 不认。
-                    // 先尝试用 Python + Pillow 转成 PNG（混编），
-                    // 失败再退回 JavaFX 原生解码，仍失败就保留占位图。
-                    byte[] png = com.simplemc.launcher.util.PyBridge.decodeWebp(data, 48);
-                    byte[] toDecode = png != null ? png : data;
-
-                    javafx.scene.image.Image img = new javafx.scene.image.Image(
-                            new java.io.ByteArrayInputStream(toDecode), 48, 48,
-                            true, true);
-                    if (img.isError() || img.getWidth() <= 0) {
+                    javafx.scene.image.Image img = decodeIcon(iconUrl, data);
+                    if (img == null) {
                         Log.warn("图标格式不支持，使用占位图: " + iconUrl);
                         return;
                     }
@@ -1164,6 +1161,8 @@ public final class DownloadPage {
                     });
                 } catch (Exception e) {
                     Log.warn("图标加载异常 " + iconUrl + ": " + e.getMessage());
+                } finally {
+                    if (acquired) IMG_SLOTS.release();
                 }
             });
         }
@@ -1197,15 +1196,42 @@ public final class DownloadPage {
     /**
      * 判断解析出的版本号像不像一个 Minecraft 版本。
      *
-     * <p>正常形如 {@code 1.21.1}、{@code 1.20}、{@code 26.4-pre-1}。
-     * 如果把加载器版本误当成 MC 版本（例如 {@code 21.1.268}），
-     * 拿去过滤只会得到空结果，这时应该放弃版本过滤。</p>
+     * <p>Minecraft 的版本号有好几种形态，不能只认 {@code 1.21.1}：</p>
+     * <ul>
+     *   <li>正式版：{@code 1.21.1}、{@code 1.20}</li>
+     *   <li>快照：{@code 24w14a}、{@code 20w14a}</li>
+     *   <li>愚人节/特殊版：{@code 20w14infinite}、{@code 23w13a_or_b}、
+     *       {@code 22w13oneblockatatime}</li>
+     *   <li>预发布：{@code 1.21-pre1}、{@code 1.21.4-rc1}</li>
+     * </ul>
+     *
+     * <p>原来只认 {@code 数字.数字}，把 {@code 20w14infinite} 判成非法，
+     * 导致搜索结果被强制放宽、版本过滤失效。</p>
      */
     private static boolean isPlausibleMcVersion(String v) {
         if (v == null || v.isBlank()) return false;
         String s = v.trim();
-        // 必须形如 数字.数字[.数字][-xxx]
-        return s.matches("^\\d+\\.\\d+(\\.\\d+)?([-+].*)?$");
+        if (s.length() > 40) return false;
+
+        // 加载器/整合包 ID 不是 MC 版本，拿去做过滤只会得到空结果
+        String low = s.toLowerCase();
+        if (low.contains("forge") || low.contains("loader")
+                || low.contains("fabric") || low.contains("quilt")
+                || low.contains("optifine")) {
+            return false;
+        }
+
+        // 正式版：1.21.1 / 1.20 / 1.21-pre1 / 1.21.4-rc1
+        if (s.matches("^\\d+\\.\\d+(\\.\\d+)?([-+][0-9A-Za-z._-]+)?$")) return true;
+
+        // 快照和愚人节版：24w14a、20w14infinite、23w13a_or_b、22w13oneblockatatime
+        // 形如「两位年份 + w + 两位周数 + 后缀」
+        if (s.matches("^\\d{2}w\\d{2}[0-9A-Za-z_.-]*$")) return true;
+
+        // 极早期版本：a1.2.6、b1.7.3、rd-132211、c0.30_01c
+        if (s.matches("^(a|b|c|rd-|inf-)[0-9][0-9A-Za-z._-]*$")) return true;
+
+        return false;
     }
 
     private void doDownloadMod(Modrinth.Hit hit, String category) {
@@ -1553,24 +1579,158 @@ public final class DownloadPage {
 
     // ---------------- 图标辅助 ----------------
 
-    /** 下载图片字节（带 UA，跟随重定向） */
-    private static byte[] loadImageBytes(String url) {
-        try {
-            java.net.http.HttpClient c = java.net.http.HttpClient.newBuilder()
-                    .connectTimeout(java.time.Duration.ofSeconds(10))
+    /**
+     * 共享的 HttpClient。
+     *
+     * <p>原来每个图标都新建一个 HttpClient —— 一次搜索 20 条结果就是
+     * 20 个客户端、20 条连接池，CDN 很容易回 429 直接失败。
+     * 复用一个客户端就能保持长连接、少握手。</p>
+     */
+    private static final java.net.http.HttpClient IMG_CLIENT =
+            java.net.http.HttpClient.newBuilder()
+                    .connectTimeout(java.time.Duration.ofSeconds(8))
                     .followRedirects(java.net.http.HttpClient.Redirect.ALWAYS)
                     .build();
-            java.net.http.HttpRequest req = java.net.http.HttpRequest
-                    .newBuilder(java.net.URI.create(url))
-                    .header("User-Agent", Constants.USER_AGENT)
-                    .timeout(java.time.Duration.ofSeconds(15))
-                    .GET().build();
-            java.net.http.HttpResponse<byte[]> resp =
-                    c.send(req, java.net.http.HttpResponse.BodyHandlers.ofByteArray());
-            if (resp.statusCode() != 200) return null;
-            return resp.body();
+
+    /** 同时最多加载几张图，避免一次性打爆网络 */
+    private static final java.util.concurrent.Semaphore IMG_SLOTS =
+            new java.util.concurrent.Semaphore(6);
+
+    /**
+     * 图标缓存（URL → 已解码好的 Image）。
+     *
+     * <p>翻页、重新搜索、切换分类都会重复请求同一批图标，
+     * 缓存后就不用再下载，也不用再起 Python 转 WebP。</p>
+     */
+    private static final java.util.Map<String, javafx.scene.image.Image> IMG_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 磁盘缓存目录：WebP 转好的 PNG 存一份，重启也不用再转 */
+    private static java.nio.file.Path iconCacheDir() {
+        java.nio.file.Path p = com.simplemc.launcher.util.Constants.DATA_DIR
+                .resolve("cache").resolve("icons");
+        try {
+            java.nio.file.Files.createDirectories(p);
+        } catch (Exception ignored) {
+        }
+        return p;
+    }
+
+    private static String urlHash(String url) {
+        try {
+            var md = java.security.MessageDigest.getInstance("SHA-1");
+            byte[] d = md.digest(url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 8; i++) sb.append(String.format("%02x", d[i]));
+            return sb.toString();
         } catch (Exception e) {
+            return Integer.toHexString(url.hashCode());
+        }
+    }
+
+    /** 下载图片字节（带 UA，跟随重定向，复用连接，失败重试一次） */
+    private static byte[] loadImageBytes(String url) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                java.net.http.HttpRequest req = java.net.http.HttpRequest
+                        .newBuilder(java.net.URI.create(url))
+                        .header("User-Agent", Constants.USER_AGENT)
+                        .timeout(java.time.Duration.ofSeconds(12))
+                        .GET().build();
+                java.net.http.HttpResponse<byte[]> resp =
+                        IMG_CLIENT.send(req, java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+                if (resp.statusCode() == 200) return resp.body();
+                if (resp.statusCode() == 429 || resp.statusCode() >= 500) {
+                    // 被限流或服务端抖动，等一下再试
+                    Thread.sleep(400L * (attempt + 1));
+                    continue;
+                }
+                return null;
+            } catch (Exception e) {
+                if (attempt == 1) {
+                    Log.warn("图标下载失败 " + url + ": " + e.getMessage());
+                } else {
+                    try {
+                        Thread.sleep(300);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return null;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 把图标字节变成可直接用的 Image，带两级缓存。
+     *
+     * <p>Modrinth 的图标是 WebP，JavaFX 不认，要靠 Python + Pillow 转 PNG。
+     * 起 Python 进程很贵，所以：</p>
+     * <ol>
+     *   <li>内存缓存：同一 URL 只解码一次</li>
+     *   <li>磁盘缓存：转好的 PNG 存到 cache/icons，下次启动直接用</li>
+     * </ol>
+     */
+    private static javafx.scene.image.Image decodeIcon(String url, byte[] data) {
+        javafx.scene.image.Image cached = IMG_CACHE.get(url);
+        if (cached != null) return cached;
+
+        java.nio.file.Path pngFile = iconCacheDir().resolve(urlHash(url) + ".png");
+
+        // 1. 磁盘上已有转换结果，直接用
+        try {
+            if (java.nio.file.Files.isRegularFile(pngFile)
+                    && java.nio.file.Files.size(pngFile) > 0) {
+                javafx.scene.image.Image img = new javafx.scene.image.Image(
+                        pngFile.toUri().toString(), 48, 48, true, true);
+                if (!img.isError() && img.getWidth() > 0) {
+                    IMG_CACHE.put(url, img);
+                    return img;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        // 2. 先让 JavaFX 自己认（PNG/JPEG 图标走这条，不花 Python 进程）
+        javafx.scene.image.Image direct = new javafx.scene.image.Image(
+                new java.io.ByteArrayInputStream(data), 48, 48, true, true);
+        if (!direct.isError() && direct.getWidth() > 0) {
+            IMG_CACHE.put(url, direct);
+            return direct;
+        }
+
+        // 3. WebP：用 Python 转 PNG
+        byte[] png = com.simplemc.launcher.util.PyBridge.decodeWebp(data, 48);
+        if (png == null || png.length == 0) {
+            Log.warn("WebP 转换失败: " + url);
             return null;
+        }
+        javafx.scene.image.Image img = new javafx.scene.image.Image(
+                new java.io.ByteArrayInputStream(png), 48, 48, true, true);
+        if (img.isError() || img.getWidth() <= 0) {
+            Log.warn("转换后的图标仍无法解码: " + url);
+            return null;
+        }
+        IMG_CACHE.put(url, img);
+        try {
+            java.nio.file.Files.write(pngFile, png);
+        } catch (Exception ignored) {
+        }
+        return img;
+    }
+
+    /**
+     * 把 Image 存成 PNG 缓存。
+     *
+     * <p>只走「ImageIO + 手写 PNG」不现实，所以这里不依赖 javafx.swing：
+     * 需要落盘的场景只有 WebP 转换那一支，那边直接写原始 PNG 字节，
+     * 这个方法留给已经是 PNG/JPEG 的图省一次转换。</p>
+     */
+    private static void saveRaw(byte[] data, java.nio.file.Path dest) {
+        try {
+            java.nio.file.Files.write(dest, data);
+        } catch (Exception ignored) {
         }
     }
 

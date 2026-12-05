@@ -192,27 +192,44 @@ public final class VanillaInstaller {
         return url;
     }
 
-    /** 把官方 URL 转成 BMCLAPI 镜像地址，下载更快 */
+    /**
+     * 把一个官方 URL 展开成一串候选地址：全部国内镜像在前，官方兜底。
+     *
+     * <p>镜像不止一个（见 {@link VersionManager#MIRROR_BASES}），
+     * 其中一个被限流或挂掉时 Downloader 会自动换下一个。</p>
+     */
     public static List<String> preferMirror(String originalUrl) {
         List<String> out = new ArrayList<>();
         if (originalUrl == null) return out;
-        String mirrored = originalUrl;
-        if (originalUrl.startsWith("https://piston-meta.mojang.com")) {
-            mirrored = originalUrl.replace("https://piston-meta.mojang.com",
-                    VersionManager.BMCLAPI_BASE);
-        } else if (originalUrl.startsWith("https://launcher.mojang.com")) {
-            mirrored = originalUrl.replace("https://launcher.mojang.com",
-                    VersionManager.BMCLAPI_BASE + "/launcher");
-        } else if (originalUrl.startsWith("https://resources.download.minecraft.net")) {
-            mirrored = originalUrl.replace("https://resources.download.minecraft.net",
-                    VersionManager.BMCLAPI_BASE + "/assets");
-        } else if (originalUrl.startsWith("https://libraries.minecraft.net")) {
-            mirrored = originalUrl.replace("https://libraries.minecraft.net",
-                    VersionManager.BMCLAPI_BASE + "/maven");
+
+        for (String base : VersionManager.MIRROR_BASES) {
+            String mirrored = toMirror(originalUrl, base);
+            if (mirrored != null && !out.contains(mirrored)) {
+                out.add(mirrored);
+            }
         }
-        if (!mirrored.equals(originalUrl)) out.add(mirrored);
-        out.add(originalUrl);
+        if (!out.contains(originalUrl)) out.add(originalUrl);
         return out;
+    }
+
+    /** 按镜像规则转换单个地址；不是可镜像的官方地址时返回 null */
+    private static String toMirror(String url, String base) {
+        if (url.startsWith("https://piston-meta.mojang.com")) {
+            return url.replace("https://piston-meta.mojang.com", base);
+        }
+        if (url.startsWith("https://launchermeta.mojang.com")) {
+            return url.replace("https://launchermeta.mojang.com", base);
+        }
+        if (url.startsWith("https://launcher.mojang.com")) {
+            return url.replace("https://launcher.mojang.com", base + "/launcher");
+        }
+        if (url.startsWith("https://resources.download.minecraft.net")) {
+            return url.replace("https://resources.download.minecraft.net", base + "/assets");
+        }
+        if (url.startsWith("https://libraries.minecraft.net")) {
+            return url.replace("https://libraries.minecraft.net", base + "/maven");
+        }
+        return null;
     }
 
     /** 一条下载任务 */

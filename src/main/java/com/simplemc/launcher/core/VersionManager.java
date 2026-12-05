@@ -21,6 +21,18 @@ public final class VersionManager {
 
     /** 国内镜像（BMCLAPI），加速游戏资源下载 */
     public static final String BMCLAPI_BASE = "https://bmclapi2.bangbang93.com";
+
+    /**
+     * 所有可用的国内镜像，按优选顺序排列。
+     *
+     * <p>两个 BMCLAPI 端点互为备份（实测都能提供版本清单、assets、maven），
+     * 其中一个被限流或返回 5xx 时可以换另一个。官方地址由调用方接在后面。</p>
+     */
+    public static final String[] MIRROR_BASES = {
+            "https://bmclapi2.bangbang93.com",
+            "https://bmclapi.bangbang93.com",
+    };
+
     public static final String MOJANG_MANIFEST =
             "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     public static final String BMCLAPI_MANIFEST = BMCLAPI_BASE + "/mc/game/version_manifest_v2.json";
