@@ -51,11 +51,30 @@ public final class VersionManager {
     public static final String NEOFORGE_MAVEN = "https://neoforged.forgecdn.net/releases";
 
     private final Config config;
+    /** 这个 VersionManager 对应的 .minecraft 目录 */
+    private final Path mcDir;
     private List<VersionInfo> cachedAll;
     private long cachedAt;
 
     public VersionManager(Config config) {
+        this(config, Constants.MC_DIR);
+    }
+
+    /**
+     * 指定 .minecraft 目录。
+     *
+     * <p>实例选择里支持添加多个已有 .minecraft 目录，
+     * 读版本 JSON 时必须用那个目录，不能用写死的主目录 ——
+     * 否则外部目录里的版本会报「版本 xxx 未安装」。</p>
+     */
+    public VersionManager(Config config, Path mcDir) {
         this.config = config;
+        this.mcDir = mcDir == null ? Constants.MC_DIR : mcDir;
+    }
+
+    /** 当前使用的 .minecraft 目录 */
+    public Path mcDir() {
+        return mcDir;
     }
 
     /** 版本信息 */
@@ -125,7 +144,7 @@ public final class VersionManager {
     /** 已安装的版本 ID 列表 */
     public List<String> installedVersions() {
         List<String> out = new ArrayList<>();
-        Path vdir = Constants.MC_DIR.resolve("versions");
+        Path vdir = mcDir.resolve("versions");
         if (!Files.isDirectory(vdir)) return out;
         try (var stream = Files.list(vdir)) {
             stream.filter(Files::isDirectory)
@@ -144,7 +163,7 @@ public final class VersionManager {
 
     /** 读取某个版本的 JSON */
     public JsonNode readVersionJson(String versionId) throws Exception {
-        Path json = Constants.MC_DIR.resolve("versions")
+        Path json = mcDir.resolve("versions")
                 .resolve(versionId).resolve(versionId + ".json");
         if (!Files.isRegularFile(json)) {
             throw new IllegalStateException("版本 " + versionId + " 未安装");

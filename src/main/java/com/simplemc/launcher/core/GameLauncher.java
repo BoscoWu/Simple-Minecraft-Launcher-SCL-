@@ -317,7 +317,7 @@ public final class GameLauncher {
 
     /** 递归合并 inheritsFrom 链 */
     public JsonNode mergeVersionJson(String versionId) throws Exception {
-        VersionManager vm = new VersionManager(null);
+        VersionManager vm = new VersionManager(null, mcDir);
         JsonNode child = vm.readVersionJson(versionId);
         return mergeRecursive(child, 0);
     }
@@ -328,8 +328,38 @@ public final class GameLauncher {
         if (parentId.isBlank()) {
             return child;
         }
-        VersionManager vm = new VersionManager(null);
-        JsonNode parent = vm.readVersionJson(parentId);
+        VersionManager vm = new VersionManager(null, mcDir);
+        JsonNode parent;
+        try {
+            parent = vm.readVersionJson(parentId);
+        } catch (Exception e) {
+            // 常见情况：这个目录只装了加载器版本，没装它依赖的原版
+            // （用其它启动器装的整合包经常这样）。
+            // 先试着从主目录借这个基础版本 —— 比直接报错有用得多。
+            parent = null;
+            if (!mcDir.equals(Constants.MC_DIR)) {
+                try {
+                    JsonNode borrowed = new VersionManager(null, Constants.MC_DIR)
+                            .readVersionJson(parentId);
+                    if (borrowed != null) {
+                        parent = borrowed;
+                        Log.info("基础版本 " + parentId + " 不在 " + mcDir
+                                + "，改用主目录里的: " + Constants.MC_DIR);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (parent == null) {
+                // 两边都没有，把「缺哪个基础版本」讲清楚，别只丢一句「未安装」
+                throw new IllegalStateException(
+                        "版本 " + child.path("id").asText("?") + " 需要基础版本 " + parentId
+                        + "，但目录 " + mcDir + " 里没有它。\n\n"
+                        + "缺少文件：" + mcDir.resolve("versions").resolve(parentId)
+                            .resolve(parentId + ".json") + "\n\n"
+                        + "请先用「下载」页安装 " + parentId
+                        + "，或确认这个文件夹是完整的 .minecraft。", e);
+            }
+        }
         JsonNode resolvedParent = mergeRecursive(parent, depth + 1);
 
         com.fasterxml.jackson.databind.node.ObjectNode merged =
