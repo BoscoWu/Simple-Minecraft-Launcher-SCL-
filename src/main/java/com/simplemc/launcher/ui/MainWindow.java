@@ -58,13 +58,19 @@ public final class MainWindow {
         scene.getStylesheets().add("data:text/css;base64," + java.util.Base64.getEncoder()
                 .encodeToString(Theme.CSS.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
-        // 圆角平台（Win11）：场景填透明色，让 DWM 的圆角能透出来。
-        // 否则 JavaFX 的纯色背景会画满整个窗口矩形，把系统圆角盖住。
-        if (Theme.ROUNDED && com.simplemc.launcher.util.Constants.isWindows()) {
+        // 圆角处理：
+        //   Windows 11  → DWM 原生圆角（下面 applyWindowCorners 里设置）
+        //   macOS/Linux → 场景填充透明 + 把内容裁成圆角
+        //   Windows 10  → 保持直角（Theme.ROUNDED 为 false）
+        //
+        // 场景必须填透明：否则 JavaFX 的纯色背景会画满整个窗口矩形，
+        // 圆角外面那圈就变成不透明的直角，把圆角盖掉。
+        if (Theme.ROUNDED) {
             scene.setFill(javafx.scene.paint.Color.TRANSPARENT);
             root.setStyle("-fx-background-color: transparent;");
             shell.setStyle("-fx-background-color: " + Theme.BG + ";"
                     + "-fx-background-radius: " + (int) Theme.RADIUS + ";");
+            applyRoundedClip();
         }
 
         // 全窗口拖拽导入整合包
@@ -90,6 +96,26 @@ public final class MainWindow {
         applyWindowCorners();
 
         Log.info("主窗口已显示");
+    }
+
+    /**
+     * 把窗口内容裁成圆角。
+     *
+     * <p>光给容器设 {@code background-radius} 不够：标题栏、底部进度条
+     * 各有自己的背景，会以直角盖在圆角上。所以给根节点套一个圆角裁剪，
+     * 让所有子节点都落在圆角范围内。</p>
+     *
+     * <p>Windows 11 本身有 DWM 圆角，这里额外裁剪只是让边缘更干净，
+     * 不会冲突；Windows 10 不走这段（Theme.ROUNDED 为 false）。</p>
+     */
+    private void applyRoundedClip() {
+        double r = Theme.RADIUS * 2;   // arc 是直径，视觉半径才是 RADIUS
+        javafx.scene.shape.Rectangle clip = new javafx.scene.shape.Rectangle();
+        clip.setArcWidth(r);
+        clip.setArcHeight(r);
+        clip.widthProperty().bind(root.widthProperty());
+        clip.heightProperty().bind(root.heightProperty());
+        root.setClip(clip);
     }
 
     /**
@@ -206,7 +232,16 @@ public final class MainWindow {
         HBox bar = new HBox(10);
         bar.getStyleClass().add("titlebar");
         bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(new Insets(0, 0, 0, 12));
+
+        boolean mac = com.simplemc.launcher.util.Constants.isMac();
+
+        // macOS 把红黄绿三个圆点放左边，Windows / Linux 保持右侧按钮
+        if (mac) {
+            bar.setPadding(new Insets(0, 12, 0, 14));
+            bar.getChildren().add(buildMacTrafficLights());
+        } else {
+            bar.setPadding(new Insets(0, 0, 0, 12));
+        }
 
         // 图标
         try (InputStream in = MainWindow.class.getResourceAsStream("/icon.png")) {
@@ -234,24 +269,22 @@ public final class MainWindow {
         statusLabel.setPadding(new Insets(0, 12, 0, 0));
         bar.getChildren().add(statusLabel);
 
-        // 窗口按钮
-        Button min = new Button("—");
-        min.getStyleClass().addAll("win-btn");
-        min.setOnAction(e -> stage.setIconified(true));
+        // 窗口按钮：macOS 已用左侧圆点，不再画右上角这一组
+        if (!mac) {
+            Button min = new Button("—");
+            min.getStyleClass().addAll("win-btn");
+            min.setOnAction(e -> stage.setIconified(true));
 
-        Button max = new Button("□");
-        max.getStyleClass().addAll("win-btn");
-        max.setOnAction(e -> stage.setMaximized(!stage.isMaximized()));
+            Button max = new Button("□");
+            max.getStyleClass().addAll("win-btn");
+            max.setOnAction(e -> stage.setMaximized(!stage.isMaximized()));
 
-        Button close = new Button("×");
-        close.getStyleClass().addAll("win-btn", "win-btn-close");
-        close.setOnAction(e -> {
-            Log.info("用户关闭窗口");
-            Platform.exit();
-            System.exit(0);
-        });
+            Button close = new Button("×");
+            close.getStyleClass().addAll("win-btn", "win-btn-close");
+            close.setOnAction(e -> closeApp());
 
-        bar.getChildren().addAll(min, max, close);
+            bar.getChildren().addAll(min, max, close);
+        }
 
         // 拖动窗口
         bar.setOnMousePressed(e -> {
@@ -271,6 +304,27 @@ public final class MainWindow {
         });
 
         return bar;
+    }
+
+    /**
+     * macOS 风格的红黄绿三个圆点（左上角）。
+     *
+     * <p>具体外观和行为在 {@link MacWindowButtons} 里，这里只接上动作。</p>
+     */
+    private HBox buildMacTrafficLights() {
+        HBox lights = MacWindowButtons.create(
+                this::closeApp,
+                () -> stage.setIconified(true),
+                () -> stage.setMaximized(!stage.isMaximized()));
+        lights.setPadding(new Insets(0, 10, 0, 4));
+        return lights;
+    }
+
+    /** 退出应用 */
+    private void closeApp() {
+        Log.info("用户关闭窗口");
+        Platform.exit();
+        System.exit(0);
     }
 
     /** 注册一个页面 */
