@@ -450,37 +450,57 @@ public final class GameLauncher {
 
     /** 构造 classpath：所有可用的 libraries + client jar */
     public String buildClasspath(JsonNode vjson, String versionId) {
-        Set<String> entries = new LinkedHashSet<>();
+        // 按 Maven 坐标去重，而不是按文件路径去重。
+        //
+        // 合并 inheritsFrom 之后，父版本和子版本可能各带一份同一个库的
+        // 不同版本（典型就是 ASM：原版 1.21 带 asm-9.6，
+        // Fabric loader 又带一份别的版本）。两份都塞进 classpath 时，
+        // Fabric 的 LoaderUtil.verifyClasspath 会直接报
+        // 「duplicate ASM classes found on classpath」并拒绝启动。
+        //
+        // 这里用 LinkedHashMap：同一个坐标只保留最后一次出现的那个
+        // （子版本在父版本之后追加，所以子版本覆盖父版本）。
+        Map<String, String> byCoord = new java.util.LinkedHashMap<>();
         JsonNode libs = vjson.path("libraries");
         if (libs.isArray()) {
             for (JsonNode lib : libs) {
                 if (!libAllowed(lib)) continue;
 
+                Path found = null;
                 // 方式一：downloads.artifact（官方原版库）
                 JsonNode artifact = lib.path("downloads").path("artifact");
                 if (!artifact.isMissingNode()) {
                     String path = artifact.path("path").asText("");
                     if (!path.isBlank()) {
                         Path p = mcDir.resolve("libraries").resolve(path);
-                        if (Files.isRegularFile(p)) {
-                            entries.add(p.toAbsolutePath().toString());
-                            continue;
+                        if (Files.isRegularFile(p)) found = p;
+                    }
+                }
+                // 方式二：name 是 maven 坐标（Fabric/Quilt 的库这样写）
+                if (found == null) {
+                    String name = lib.path("name").asText("");
+                    if (!name.isBlank()) {
+                        Path p = mavenToPath(name);
+                        if (p != null && Files.isRegularFile(p)) {
+                            found = p;
+                        } else if (p != null) {
+                            Log.warn("缺少库文件: " + name + " -> " + p);
                         }
                     }
                 }
+                if (found == null) continue;
 
-                // 方式二：name 是 maven 坐标（Fabric/Quilt 的库这样写）
-                String name = lib.path("name").asText("");
-                if (!name.isBlank()) {
-                    Path p = mavenToPath(name);
-                    if (p != null && Files.isRegularFile(p)) {
-                        entries.add(p.toAbsolutePath().toString());
-                    } else if (p != null) {
-                        Log.warn("缺少库文件: " + name + " -> " + p);
-                    }
+                String coord = libraryCoord(lib);
+                String abs = found.toAbsolutePath().toString();
+                String old = byCoord.put(coord, abs);
+                if (old != null && !old.equals(abs)) {
+                    Log.info("库去重: " + coord + "  保留 " + found.getFileName()
+                            + "（忽略 " + Path.of(old).getFileName() + "）");
                 }
             }
         }
+        Set<String> entries = new LinkedHashSet<>(byCoord.values());
+
         // client jar：优先用版本自己的，没有就沿 inheritsFrom 链向上找父版本的 jar。
         // 注意：vjson 是合并后的结果，里面的 inheritsFrom 已被清掉，
         // 所以父链要从磁盘上的原始 JSON 重新读。
@@ -493,6 +513,39 @@ public final class GameLauncher {
             Log.info("该版本没有独立的客户端 jar（加载器版本通常不需要）");
         }
         return String.join(File.pathSeparator, entries);
+    }
+
+    /**
+     * 取一个库的去重键：{@code group:artifact[:classifier]}。
+     *
+     * <p>不带版本号，这样同名的不同版本会被认成同一个库。</p>
+     */
+    private static String libraryCoord(JsonNode lib) {
+        String name = lib.path("name").asText("");
+        if (!name.isBlank()) {
+            String[] parts = name.split(":");
+            if (parts.length >= 2) {
+                String classifier = parts.length >= 4 ? parts[3] : "";
+                return parts[0] + ":" + parts[1]
+                        + (classifier.isBlank() ? "" : ":" + classifier);
+            }
+            return name;
+        }
+        // 只有 downloads.artifact.path 的情况：
+        // 形如 com/mojang/brigadier/1.0.18/brigadier-1.0.18.jar
+        String path = lib.path("downloads").path("artifact").path("path").asText("");
+        String[] seg = path.split("/");
+        if (seg.length >= 3) {
+            // 去掉最后两段（版本目录 + 文件名）
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < seg.length - 2; i++) {
+                if (i > 0) sb.append('/');
+                sb.append(seg[i]);
+            }
+            // 再把 artifact 名本身算进去，避免同 group 下不同 artifact 冲突
+            return sb.toString();
+        }
+        return path;
     }
 
     /**

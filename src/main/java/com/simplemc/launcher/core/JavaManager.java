@@ -279,17 +279,26 @@ public final class JavaManager {
 
             String version = "";
             int major = 0;
-            // 形如 java version "21.0.12" 或 openjdk version "17.0.2"
+            // 版本号形态：
+            //   java version "21.0.12"
+            //   openjdk version "17.0.2"
+            //   java version "1.8.0_514"      ← Java 8，带下划线
+            // 原来的正则只允许数字和点，遇到 1.8.0_514 整段匹配失败，
+            // 主版本被解析成 0，导致 Java 8 永远选不上。
             var m = java.util.regex.Pattern
-                    .compile("\"([0-9]+(?:\\.[0-9]+)*)\"")
+                    .compile("\"([0-9][0-9A-Za-z._+-]*)\"")
                     .matcher(text);
             if (m.find()) {
                 version = m.group(1);
-                String[] parts = version.split("\\.");
-                if (parts.length >= 2 && "1".equals(parts[0])) {
-                    major = Integer.parseInt(parts[1]);
+                // 用点、下划线、加号、减号都能分隔
+                String[] parts = version.split("[._+-]");
+                String first = parts.length > 0 ? parts[0] : "";
+                if (parts.length >= 2 && "1".equals(first)) {
+                    // 1.8.0_514 → 8
+                    major = parseIntSafe(parts[1]);
                 } else {
-                    major = Integer.parseInt(parts[0]);
+                    // 21.0.12 → 21
+                    major = parseIntSafe(first);
                 }
             }
             String vendor = "Unknown";
@@ -581,26 +590,35 @@ public final class JavaManager {
         home = home.getParent();                     // java home
         if (home == null) return "java home";
 
-        // jvm.dll：Windows 在 bin/server/，Linux/macOS 在 lib/server/
-        String[] dllPaths = {
-                "bin/server/jvm.dll",
-                "lib/server/jvm.dll",
-                "lib/server/libjvm.so",
-                "lib/server/libjvm.dylib",
-        };
-        boolean hasJvm = false;
-        for (String rel : dllPaths) {
-            if (Files.isRegularFile(home.resolve(rel.replace('/',
-                    java.io.File.separatorChar)))) {
-                hasJvm = true;
-                break;
-            }
+        // jvm 运行时库。
+        //
+        // 各版本位置不一样，别再逐个枚举路径：
+        //   JDK 9+  Windows  bin/server/jvm.dll
+        //   JDK 9+  Linux/macOS  lib/server/libjvm.so|.dylib
+        //   JDK 8   Windows  jre/bin/server/jvm.dll
+        //   JDK 8   Linux    jre/lib/amd64/server/libjvm.so
+        //   JDK 8   macOS    jre/lib/server/libjvm.dylib
+        // 直接在整个目录里找这几个文件名最稳，也顺带覆盖 aarch64 等架构。
+        boolean hasJvm;
+        try (var s = Files.walk(home, 6)) {
+            hasJvm = s.anyMatch(p -> {
+                String n = p.getFileName().toString();
+                return n.equals("jvm.dll") || n.equals("libjvm.so")
+                        || n.equals("libjvm.dylib");
+            });
+        } catch (Exception e) {
+            hasJvm = false;
         }
         if (!hasJvm) return "jvm 运行时库";
 
-        // lib/modules（Java 9+ 的核心模块）
-        if (!Files.isRegularFile(home.resolve("lib").resolve("modules"))) {
-            return "lib/modules";
+        // 核心运行库：Java 9+ 是 lib/modules，Java 8 是 jre/lib/rt.jar。
+        // 原来只查 lib/modules，导致 Java 8 永远被判成「安装不完整」。
+        boolean hasModules = Files.isRegularFile(home.resolve("lib").resolve("modules"));
+        boolean hasRtJar = Files.isRegularFile(
+                        home.resolve("jre").resolve("lib").resolve("rt.jar"))
+                || Files.isRegularFile(home.resolve("lib").resolve("rt.jar"));
+        if (!hasModules && !hasRtJar) {
+            return "lib/modules（或 Java 8 的 jre/lib/rt.jar）";
         }
 
         // 用 java -version 实际跑一次，确保真的能用
@@ -668,6 +686,15 @@ public final class JavaManager {
 
     private static String exe(String name) {
         return isWindows() ? name + ".exe" : name;
+    }
+
+    /** 解析整数，失败返回 0（不抛异常） */
+    private static int parseIntSafe(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     /**
