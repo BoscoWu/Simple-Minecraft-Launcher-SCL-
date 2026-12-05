@@ -48,6 +48,12 @@ public final class MainWindow {
     public void show() {
         root.setStyle("-fx-background-color: " + Theme.BG + ";");
 
+        // macOS 用系统原生的标题栏：这样红黄绿三个点是系统画的，
+        // 行为和外观都跟其它 Mac 应用一致（原生圆角、阴影也一并有了）。
+        // 代价是窗口顶部会多一条系统标题栏，和我们的蓝色导航条不完全统一 ——
+        // 这是刻意的取舍。
+        final boolean nativeChrome = Constants.useNativeTitleBar();
+
         BorderPane shell = new BorderPane();
         shell.setTop(buildTitleBar());
         shell.setCenter(contentHost);
@@ -60,12 +66,13 @@ public final class MainWindow {
 
         // 圆角处理：
         //   Windows 11  → DWM 原生圆角（下面 applyWindowCorners 里设置）
-        //   macOS/Linux → 场景填充透明 + 把内容裁成圆角
         //   Windows 10  → 保持直角（Theme.ROUNDED 为 false）
+        //   Linux       → 场景填充透明 + 把内容裁成圆角
+        //   macOS       → 系统标题栏自带圆角和阴影，不用自己画
         //
         // 场景必须填透明：否则 JavaFX 的纯色背景会画满整个窗口矩形，
         // 圆角外面那圈就变成不透明的直角，把圆角盖掉。
-        if (Theme.ROUNDED) {
+        if (Theme.ROUNDED && !nativeChrome) {
             scene.setFill(javafx.scene.paint.Color.TRANSPARENT);
             root.setStyle("-fx-background-color: transparent;");
             shell.setStyle("-fx-background-color: " + Theme.BG + ";"
@@ -76,7 +83,10 @@ public final class MainWindow {
         // 全窗口拖拽导入整合包
         setupGlobalDragDrop(scene);
 
-        stage.initStyle(StageStyle.UNDECORATED);
+        // 有原生标题栏时不要用 UNDECORATED，否则系统的三个点就没了
+        if (!nativeChrome) {
+            stage.initStyle(StageStyle.UNDECORATED);
+        }
         stage.setScene(scene);
         stage.setTitle(Constants.APP_TITLE);
         stage.setMinWidth(960);
@@ -232,16 +242,11 @@ public final class MainWindow {
         HBox bar = new HBox(10);
         bar.getStyleClass().add("titlebar");
         bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setPadding(new Insets(0, 0, 0, 12));
 
-        boolean mac = com.simplemc.launcher.util.Constants.isMac();
-
-        // macOS 把红黄绿三个圆点放左边，Windows / Linux 保持右侧按钮
-        if (mac) {
-            bar.setPadding(new Insets(0, 12, 0, 14));
-            bar.getChildren().add(buildMacTrafficLights());
-        } else {
-            bar.setPadding(new Insets(0, 0, 0, 12));
-        }
+        // macOS 用系统原生标题栏，红黄绿三个点由系统画，
+        // 所以这里只做一条顶部的导航条，不再画窗口按钮。
+        boolean nativeChrome = Constants.useNativeTitleBar();
 
         // 图标
         try (InputStream in = MainWindow.class.getResourceAsStream("/icon.png")) {
@@ -251,9 +256,13 @@ public final class MainWindow {
             }
         } catch (Exception ignored) {}
 
-        Label title = new Label("Simple MC");
-        title.getStyleClass().add("titlebar-label");
-        bar.getChildren().add(title);
+        // 有原生标题栏时，窗口标题已经在系统栏上显示了，
+        // 这里再写一遍「Simple MC」就重复了，只在自绘标题栏时显示。
+        if (!nativeChrome) {
+            Label title = new Label("Simple MC");
+            title.getStyleClass().add("titlebar-label");
+            bar.getChildren().add(title);
+        }
 
         // 导航
         navBox.setAlignment(Pos.CENTER_LEFT);
@@ -269,8 +278,8 @@ public final class MainWindow {
         statusLabel.setPadding(new Insets(0, 12, 0, 0));
         bar.getChildren().add(statusLabel);
 
-        // 窗口按钮：macOS 已用左侧圆点，不再画右上角这一组
-        if (!mac) {
+        // 窗口按钮只在自己画标题栏时加上
+        if (!nativeChrome) {
             Button min = new Button("—");
             min.getStyleClass().addAll("win-btn");
             min.setOnAction(e -> stage.setIconified(true));
@@ -284,40 +293,27 @@ public final class MainWindow {
             close.setOnAction(e -> closeApp());
 
             bar.getChildren().addAll(min, max, close);
+
+            // 自己拖动窗口（有原生标题栏时交给系统处理，
+            // 否则会和系统的拖动打架）
+            bar.setOnMousePressed(e -> {
+                dragOffsetX = e.getScreenX() - stage.getX();
+                dragOffsetY = e.getScreenY() - stage.getY();
+            });
+            bar.setOnMouseDragged(e -> {
+                if (!stage.isMaximized()) {
+                    stage.setX(e.getScreenX() - dragOffsetX);
+                    stage.setY(e.getScreenY() - dragOffsetY);
+                }
+            });
+            bar.setOnMouseClicked(e -> {
+                if (e.getClickCount() == 2) {
+                    stage.setMaximized(!stage.isMaximized());
+                }
+            });
         }
 
-        // 拖动窗口
-        bar.setOnMousePressed(e -> {
-            dragOffsetX = e.getScreenX() - stage.getX();
-            dragOffsetY = e.getScreenY() - stage.getY();
-        });
-        bar.setOnMouseDragged(e -> {
-            if (!stage.isMaximized()) {
-                stage.setX(e.getScreenX() - dragOffsetX);
-                stage.setY(e.getScreenY() - dragOffsetY);
-            }
-        });
-        bar.setOnMouseClicked(e -> {
-            if (e.getClickCount() == 2) {
-                stage.setMaximized(!stage.isMaximized());
-            }
-        });
-
         return bar;
-    }
-
-    /**
-     * macOS 风格的红黄绿三个圆点（左上角）。
-     *
-     * <p>具体外观和行为在 {@link MacWindowButtons} 里，这里只接上动作。</p>
-     */
-    private HBox buildMacTrafficLights() {
-        HBox lights = MacWindowButtons.create(
-                this::closeApp,
-                () -> stage.setIconified(true),
-                () -> stage.setMaximized(!stage.isMaximized()));
-        lights.setPadding(new Insets(0, 10, 0, 4));
-        return lights;
     }
 
     /** 退出应用 */

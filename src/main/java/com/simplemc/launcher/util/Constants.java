@@ -12,7 +12,7 @@ public final class Constants {
 
     public static final String APP_NAME = "极简 MC 启动器";
     public static final String APP_TITLE = "极简 MC 启动器";
-    public static final String VERSION = "v5.3.3";
+    public static final String VERSION = "v5.3.4";
 
     public static final String REPO_OWNER = "BoscoWu";
     public static final String REPO_NAME = "Simple-Minecraft-Launcher-SCL-";
@@ -243,6 +243,22 @@ public final class Constants {
         }
         // 拿不到版本号时保守按 Win10 处理（直角）
         return false;
+    }
+
+    /**
+     * 是否使用系统原生标题栏。
+     *
+     * <p>macOS 上返回 true：直接用系统的标题栏，红黄绿三个点由系统绘制，
+     * 行为和外观跟其它 Mac 应用完全一致（拖动、双击缩放、全屏都原生），
+     * 圆角和阴影也不用自己处理。</p>
+     *
+     * <p>代价是窗口顶部会多一条系统标题栏，和启动器自己的蓝色导航条
+     * 不完全统一 —— 这是有意的取舍。</p>
+     *
+     * <p>Windows / Linux 仍用自绘标题栏（无边框窗口 + 右侧按钮）。</p>
+     */
+    public static boolean useNativeTitleBar() {
+        return isMac();
     }
 
     /**
