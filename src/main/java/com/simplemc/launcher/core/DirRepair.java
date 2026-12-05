@@ -48,28 +48,40 @@ public final class DirRepair {
     }
 
     /**
-     * 检查并补全目录。
+     * 检查并补全主目录（{@code Constants.MC_DIR}）。
      */
     public static Result checkAndRepair() {
+        return checkAndRepair(Constants.MC_DIR);
+    }
+
+    /**
+     * 检查并补全指定的 .minecraft 目录。
+     *
+     * <p>实例选择里可以添加别的 .minecraft，那些目录同样需要
+     * mods / resourcepacks / saves 等子目录，否则游戏会报找不到目录，
+     * 或者模组、资源包根本加载不出来。</p>
+     */
+    public static Result checkAndRepair(Path mcDir) {
         List<String> created = new ArrayList<>();
         List<String> existed = new ArrayList<>();
         boolean mcDirCreated = false;
         boolean recycleHint = false;
+        if (mcDir == null) mcDir = Constants.MC_DIR;
 
         try {
             // 1. .minecraft 本身
-            boolean mcMissing = !Files.isDirectory(Constants.MC_DIR);
+            boolean mcMissing = !Files.isDirectory(mcDir);
             if (mcMissing) {
-                Files.createDirectories(Constants.MC_DIR);
+                Files.createDirectories(mcDir);
                 mcDirCreated = true;
-                Log.warn("检测到 .minecraft 目录缺失，已重新创建: " + Constants.MC_DIR);
+                Log.warn("检测到 .minecraft 目录缺失，已重新创建: " + mcDir);
                 recycleHint = true;
             }
 
             // 2. 各子目录
             for (String[] item : REQUIRED) {
                 String name = item[0];
-                Path dir = Constants.MC_DIR.resolve(name);
+                Path dir = mcDir.resolve(name);
                 if (Files.isDirectory(dir)) {
                     existed.add(name);
                 } else {
@@ -85,13 +97,14 @@ public final class DirRepair {
             }
 
             // 3. 内容子目录已补，但 Forge/NeoForge 安装器还需要 launcher_profiles.json
-            ensureLauncherProfiles();
+            ensureLauncherProfiles(mcDir);
 
             if (!created.isEmpty() || mcDirCreated) {
-                Log.info("目录自检完成：新建 " + created.size() + " 个目录"
+                Log.info("目录自检完成[" + mcDir.getFileName() + "]：新建 "
+                        + created.size() + " 个目录"
                         + (mcDirCreated ? "（含 .minecraft）" : ""));
             } else {
-                Log.info("目录自检通过：所有必要目录均存在");
+                Log.info("目录自检通过[" + mcDir.getFileName() + "]：所有必要目录均存在");
             }
 
             if (recycleHint) {
@@ -99,7 +112,7 @@ public final class DirRepair {
                         + "游戏数据通常能完整找回");
             }
         } catch (Exception e) {
-            Log.error("目录自检失败", e);
+            Log.error("目录自检失败: " + mcDir, e);
         }
 
         return new Result(mcDirCreated, created, existed, recycleHint);
@@ -110,9 +123,9 @@ public final class DirRepair {
         return Files.isDirectory(Constants.MC_DIR.resolve(sub));
     }
 
-    private static void ensureLauncherProfiles() {
+    private static void ensureLauncherProfiles(Path mcDir) {
         try {
-            Path file = Constants.MC_DIR.resolve("launcher_profiles.json");
+            Path file = mcDir.resolve("launcher_profiles.json");
             if (Files.isRegularFile(file) && Files.size(file) > 10) {
                 try {
                     com.simplemc.launcher.util.Http.MAPPER.readTree(

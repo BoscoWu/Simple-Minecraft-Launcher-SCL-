@@ -49,7 +49,13 @@ public final class GameLauncher {
 
     /** 启动游戏，返回进程 */
     public Process launch(LaunchOptions opt) throws Exception {
-        // 0. 先定下游戏目录（版本隔离），后面 options.txt 也写这里
+        // 0. 先给这个 .minecraft 补全必要目录。
+        //    主目录在启动器启动时查过一次，但通过「添加已有文件夹」进来的
+        //    别的 .minecraft 没人管，缺 mods/resourcepacks 会让模组和资源包
+        //    加载不出来，所以每次启动都顺手校一遍（已存在就什么也不做）。
+        DirRepair.checkAndRepair(mcDir);
+
+        // 0.1 定下游戏目录（版本隔离），后面 options.txt 也写这里
         Path gameDir = opt.isolate ? prepareIsolatedGameDir(opt.versionId) : mcDir;
 
         // 0.5 确保游戏语言默认是简体中文
@@ -567,31 +573,75 @@ public final class GameLauncher {
      * </pre>
      */
     private Path prepareIsolatedGameDir(String versionId) {
-        Path gameDir = mcDir.resolve("versions").resolve(versionId).resolve("game");
+        Path versionDir = mcDir.resolve("versions").resolve(versionId);
+        Path gameDir = versionDir.resolve("game");
         try {
-            boolean firstTime = !Files.isDirectory(gameDir);
-            Files.createDirectories(gameDir);
-
-            // 建好标准子目录
-            for (String sub : new String[]{
-                    "saves", "mods", "resourcepacks", "shaderpacks",
-                    "resourcepacks", "logs", "screenshots", "config"}) {
-                Files.createDirectories(gameDir.resolve(sub));
+            // 情况一：我们自己的隔离目录已存在，直接用
+            if (Files.isDirectory(gameDir)) {
+                for (String sub : CONTENT_SUBS) {
+                    Files.createDirectories(gameDir.resolve(sub));
+                }
+                return gameDir;
             }
 
-            if (firstTime) {
-                // 首次隔离：从共享目录搬一份过来
-                long copied = copySharedContent(gameDir);
-                if (copied > 0) {
-                    Log.info("已把共享数据复制到隔离目录 " + versionId
-                            + "/game（" + copied + " 项）");
+            // 情况二：版本目录里已经有模组/存档/配置 ——
+            // 说明这个版本本来就是隔离的（PCL、HMCL 都是这么放的：
+            // versions/<id>/mods、versions/<id>/config …）。
+            // 这时必须把游戏目录指向版本目录本身，
+            // 否则游戏会在空的 game/mods 里找模组，表现就是「模组没加载」。
+            String existing = findExistingContent(versionDir);
+            if (existing != null) {
+                Log.info("版本 " + versionId + " 自带隔离目录（发现 " + existing
+                        + "），直接把游戏目录指向 " + versionDir);
+                for (String sub : CONTENT_SUBS) {
+                    Files.createDirectories(versionDir.resolve(sub));
                 }
+                return versionDir;
+            }
+
+            // 情况三：全新隔离 —— 建 game/ 并从共享目录复制一份
+            Files.createDirectories(gameDir);
+            for (String sub : CONTENT_SUBS) {
+                Files.createDirectories(gameDir.resolve(sub));
+            }
+            long copied = copySharedContent(gameDir);
+            if (copied > 0) {
+                Log.info("已把共享数据复制到隔离目录 " + versionId
+                        + "/game（" + copied + " 项）");
             }
         } catch (Exception e) {
             Log.warn("准备隔离目录失败，退回共享目录: " + e.getMessage());
             return mcDir;
         }
         return gameDir;
+    }
+
+    /** 隔离目录里要保证存在的子目录 */
+    private static final String[] CONTENT_SUBS = {
+            "saves", "mods", "resourcepacks", "shaderpacks",
+            "logs", "screenshots", "config"
+    };
+
+    /**
+     * 检查版本目录里是不是已经有隔离后的游戏内容。
+     *
+     * @return 命中的子目录名；没有返回 null
+     */
+    private static String findExistingContent(Path versionDir) {
+        for (String sub : new String[]{"mods", "config", "saves",
+                "resourcepacks", "shaderpacks", "options.txt"}) {
+            Path p = versionDir.resolve(sub);
+            if (Files.isDirectory(p)) {
+                // 空目录不算（可能是别的东西顺手建的）
+                try (var s = Files.list(p)) {
+                    if (s.findAny().isPresent()) return sub;
+                } catch (Exception ignored) {
+                }
+            } else if (Files.isRegularFile(p)) {
+                return sub;
+            }
+        }
+        return null;
     }
 
     /**
