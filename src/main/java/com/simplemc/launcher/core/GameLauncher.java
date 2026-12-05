@@ -322,6 +322,43 @@ public final class GameLauncher {
         return mergeRecursive(child, 0);
     }
 
+    /**
+     * 判断一个版本是不是「原版+加载器已经缝好」的自包含版本。
+     *
+     * <p>PCL / HMCL 装完加载器后会把原版客户端整个并进版本目录，
+     * 版本 JSON 里有 mainClass 和完整的 libraries，目录里也有
+     * {@code <id>.jar}，只是 {@code inheritsFrom} 字段还留着而父版本已被删掉。
+     * 这种版本完全可以直接启动，不该因为找不到父版本而报错。</p>
+     *
+     * @return 去掉 inheritsFrom 的 JSON 副本；不满足条件返回 null
+     */
+    private JsonNode selfContainedVersion(JsonNode version) {
+        try {
+            String id = version.path("id").asText("");
+            if (id.isBlank()) return null;
+
+            // 主类必须有，否则合并后也不知道该启动什么
+            if (version.path("mainClass").asText("").isBlank()) return null;
+
+            // 必须自带客户端 jar（PCL 会放在 versions/<id>/<id>.jar）
+            Path jar = mcDir.resolve("versions").resolve(id).resolve(id + ".jar");
+            if (!Files.isRegularFile(jar)) return null;
+
+            // 库必须有，且不能是空数组
+            JsonNode libs = version.path("libraries");
+            if (!libs.isArray() || libs.isEmpty()) return null;
+
+            if (version instanceof com.fasterxml.jackson.databind.node.ObjectNode obj) {
+                var copy = obj.deepCopy();
+                copy.remove("inheritsFrom");
+                return copy;
+            }
+            return version;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private JsonNode mergeRecursive(JsonNode child, int depth) throws Exception {
         if (depth > 5) return child;
         String parentId = child.path("inheritsFrom").asText("");
@@ -350,7 +387,18 @@ public final class GameLauncher {
                 }
             }
             if (parent == null) {
-                // 两边都没有，把「缺哪个基础版本」讲清楚，别只丢一句「未安装」
+                // PCL / HMCL 这类启动器会把原版和加载器「缝」在一起：
+                // 版本目录里自带 <id>.jar，JSON 里也有完整的主类和库，
+                // 只是还留着 inheritsFrom 字段，而父版本已经不单独存在了。
+                // 这种情况不该报错 —— 直接按自带的 JSON 启动即可。
+                JsonNode selfContained = selfContainedVersion(child);
+                if (selfContained != null) {
+                    Log.info("版本 " + child.path("id").asText("?")
+                            + " 找不到基础版本 " + parentId
+                            + "，但目录里自带了客户端 jar，按自带内容启动");
+                    return selfContained;
+                }
+                // 确实缺东西，把「缺哪个基础版本」讲清楚，别只丢一句「未安装」
                 throw new IllegalStateException(
                         "版本 " + child.path("id").asText("?") + " 需要基础版本 " + parentId
                         + "，但目录 " + mcDir + " 里没有它。\n\n"
