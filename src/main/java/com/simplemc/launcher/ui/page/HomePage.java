@@ -564,21 +564,9 @@ public final class HomePage {
         folderTitle.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         leftBox.getChildren().add(folderTitle);
 
-        // 当前目录项（高亮）
-        VBox currentItem = new VBox(2);
-        currentItem.setPadding(new Insets(8, 10, 8, 10));
-        currentItem.setStyle("-fx-background-color: #e3eefb; -fx-background-radius: 6;"
-                + "-fx-border-color: " + Theme.PRIMARY + "; -fx-border-radius: 6;");
-        Label curLabel = new Label("当前文件夹");
-        curLabel.setStyle("-fx-font-size: 12.5px; -fx-font-weight: bold; -fx-text-fill: "
-                + Theme.PRIMARY + ";");
-        Label curPath = new Label(".minecraft");
-        curPath.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        Label curPath2 = new Label(Constants.MC_DIR.toString());
-        curPath2.setStyle("-fx-font-size: 10.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        curPath2.setWrapText(true);
-        currentItem.getChildren().addAll(curLabel, curPath, curPath2);
-        leftBox.getChildren().add(currentItem);
+        // 文件夹项放在一个可重建的容器里（添加/移除文件夹后要刷新）
+        VBox folderItems = new VBox(4);
+        leftBox.getChildren().add(folderItems);
 
         // 添加或导入
         Label addTitle = new Label("添加或导入");
@@ -629,40 +617,158 @@ public final class HomePage {
         rightBox.getChildren().addAll(search, scroll);
         overlay.setCenter(rightBox);
 
-        // 异步加载实例（主目录 + 用户添加的额外目录）
+        // 初始选中：当前实例所在目录；没有就选主目录
+        if (pickerFolder == null || !Files.isDirectory(pickerFolder)) {
+            pickerFolder = currentMcDir();
+        }
+
+        // 左侧文件夹切换 + 右侧只显示该文件夹里的版本
+        renderFolderList(folderItems, listBox, search);
+
+        // 搜索框一改就重渲染（数据源是当前文件夹）
+        search.textProperty().addListener((obs, was, now) ->
+                renderFolderVersions(listBox, now == null ? "" : now.trim().toLowerCase()));
+
+        window.showOverlay(overlay);
+    }
+
+    /** 实例选择里当前选中的文件夹 */
+    private java.nio.file.Path pickerFolder;
+
+    /**
+     * 渲染左侧文件夹列表。
+     *
+     * <p>主目录固定在第一个，后面是用户添加的目录。
+     * 点哪个，右侧就只列那个文件夹 {@code versions/} 里的版本。</p>
+     */
+    private void renderFolderList(VBox folderItems, VBox listBox, TextField search) {
+        folderItems.getChildren().clear();
+
+        List<java.nio.file.Path> dirs = allMcDirs();
+        java.nio.file.Path currentInstanceDir = currentMcDir();
+
+        for (java.nio.file.Path dir : dirs) {
+            boolean isMain = dir.equals(Constants.MC_DIR);
+            boolean selected = dir.equals(pickerFolder);
+            boolean hasCurrent = dir.equals(currentInstanceDir);
+
+            VBox item = new VBox(2);
+            item.setPadding(new Insets(8, 10, 8, 10));
+            item.setStyle(selected
+                    ? "-fx-background-color: #e3eefb; -fx-background-radius: 6;"
+                      + "-fx-border-color: " + Theme.PRIMARY + "; -fx-border-radius: 6;"
+                      + "-fx-cursor: hand;"
+                    : "-fx-background-color: white; -fx-background-radius: 6;"
+                      + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 6;"
+                      + "-fx-cursor: hand;");
+
+            HBox titleRow = new HBox(4);
+            titleRow.setAlignment(Pos.CENTER_LEFT);
+
+            // 名字：主目录叫「当前文件夹」，其它用目录名
+            String name = isMain ? "当前文件夹" : dir.getFileName().toString();
+            Label nameLbl = new Label(name);
+            nameLbl.setStyle("-fx-font-size: 12.5px; -fx-font-weight: bold; -fx-text-fill: "
+                    + (selected ? Theme.PRIMARY : Theme.TEXT) + ";");
+            nameLbl.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(nameLbl, Priority.ALWAYS);
+
+            titleRow.getChildren().add(nameLbl);
+
+            // 额外目录给个「移除」按钮（只从列表移除，不删文件）
+            if (!isMain) {
+                Label remove = new Label("✕");
+                remove.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED
+                        + "; -fx-cursor: hand; -fx-padding: 0 2 0 2;");
+                remove.setTooltip(new Tooltip("从列表移除（不删除文件）"));
+                remove.setOnMouseClicked(ev -> {
+                    ev.consume();
+                    removeFolderFromList(dir);
+                });
+                titleRow.getChildren().add(remove);
+            }
+
+            int count = versionsIn(dir).size();
+            Label sub = new Label(isMain ? ".minecraft" : "versions · " + count + " 个版本");
+            sub.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+
+            Label path = new Label(dir.toString());
+            path.setStyle("-fx-font-size: 10.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+            path.setWrapText(true);
+
+            item.getChildren().addAll(titleRow, sub, path);
+
+            // 当前正在用的实例所在的目录，加个标记
+            if (hasCurrent && !selected) {
+                Label using = new Label("使用中");
+                using.setStyle("-fx-font-size: 10px; -fx-text-fill: white;"
+                        + "-fx-background-color: " + Theme.PRIMARY + ";"
+                        + "-fx-background-radius: 3; -fx-padding: 0 4 0 4;");
+                item.getChildren().add(using);
+            }
+
+            item.setOnMouseClicked(ev -> {
+                pickerFolder = dir;
+                renderFolderList(folderItems, listBox, search);
+                renderFolderVersions(listBox, "");
+                search.clear();
+            });
+
+            folderItems.getChildren().add(item);
+        }
+    }
+
+    /** 从列表里移除一个额外目录（不动文件） */
+    private void removeFolderFromList(java.nio.file.Path dir) {
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.setTitle("移除文件夹");
+        confirm.setHeaderText("从列表移除这个文件夹？");
+        confirm.setContentText(dir + "\n\n只是不再显示，不会删除任何游戏文件。");
+        confirm.initOwner(window.stage());
+        confirm.showAndWait().ifPresent(bt -> {
+            if (bt != javafx.scene.control.ButtonType.OK
+                    && bt != javafx.scene.control.ButtonType.YES) return;
+            List<java.nio.file.Path> extras = extraMcDirs();
+            extras.removeIf(p -> p.toAbsolutePath().normalize()
+                    .equals(dir.toAbsolutePath().normalize()));
+            saveExtraMcDirs(extras);
+            if (dir.equals(pickerFolder)) pickerFolder = Constants.MC_DIR;
+            Log.info("已从列表移除文件夹: " + dir);
+            showInstancePicker();
+        });
+    }
+
+    /** 只渲染当前选中文件夹里的版本 */
+    private void renderFolderVersions(VBox listBox, String keyword) {
+        java.nio.file.Path dir = pickerFolder != null ? pickerFolder : Constants.MC_DIR;
         CompletableFuture.runAsync(() -> {
+            InstanceManager im = new InstanceManager(dir);
             List<InstanceEntry> entries = new ArrayList<>();
-            for (java.nio.file.Path dir : allMcDirs()) {
-                InstanceManager im = new InstanceManager(dir);
-                for (String id : versionsIn(dir)) {
-                    String display;
-                    String base;
-                    try {
-                        display = im.displayName(id);
-                        base = im.resolveBaseVersion(id);
-                    } catch (Exception e) {
-                        display = id;
-                        base = id;
-                    }
-                    entries.add(new InstanceEntry(dir, id, display, base));
+            for (String id : versionsIn(dir)) {
+                String display;
+                String base;
+                try {
+                    display = im.displayName(id);
+                    base = im.resolveBaseVersion(id);
+                } catch (Exception e) {
+                    display = id;
+                    base = id;
                 }
+                entries.add(new InstanceEntry(dir, id, display, base));
             }
             Platform.runLater(() -> {
                 if (entries.isEmpty()) {
-                    Label empty = new Label("还没有安装任何版本，请先到「下载」页面安装");
+                    listBox.getChildren().clear();
+                    Label empty = new Label(dir.equals(Constants.MC_DIR)
+                            ? "这个文件夹还没有安装版本，请先到「下载」页面安装"
+                            : "这个文件夹的 versions 里没有版本");
                     empty.setStyle("-fx-text-fill: " + Theme.TEXT_MUTED + ";");
                     listBox.getChildren().add(empty);
                     return;
                 }
-                renderInstanceList(listBox, entries, "");
-                // 搜索过滤
-                search.textProperty().addListener((obs, was, now) ->
-                        renderInstanceList(listBox, entries,
-                                now == null ? "" : now.trim().toLowerCase()));
+                renderInstanceList(listBox, entries, keyword);
             });
         });
-
-        window.showOverlay(overlay);
     }
 
     /** 一条实例记录：来自哪个目录、版本 ID、显示名、基础版本 */
@@ -692,7 +798,7 @@ public final class HomePage {
             return;
         }
 
-        Label header = new Label("可安装模组 (" + rows.size() + ")");
+        Label header = new Label("共 " + rows.size() + " 个版本");
         header.setStyle("-fx-font-size: 12.5px; -fx-font-weight: bold; -fx-text-fill: "
                 + Theme.PRIMARY + "; -fx-padding: 2 0 4 4;");
         listBox.getChildren().add(header);
