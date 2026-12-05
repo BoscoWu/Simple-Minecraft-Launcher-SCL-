@@ -31,6 +31,18 @@ public final class JavaManager {
             "https://api.adoptium.net/v3/assets/latest/%d/hotspot";
 
     /**
+     * 清华 TUNA 的 Adoptium 镜像。
+     *
+     * <p>Adoptium 官方把安装包放在 github.com，国内实测只有几十 KB/s，
+     * 甚至被 TLS 阻断；这个镜像实测 8 MB/s，而且 8/11/17/21/25
+     * 与 windows/linux/mac、x64/aarch64 都齐全。</p>
+     *
+     * <p>路径格式：{@code /Adoptium/<主版本>/jdk/<arch>/<os>/}</p>
+     */
+    private static final String TUNA_ADOPTIUM =
+            "https://mirrors.tuna.tsinghua.edu.cn/Adoptium";
+
+    /**
      * 检测系统里可用的 Java。
      */
     public static List<JavaInfo> detectAll() {
@@ -398,6 +410,37 @@ public final class JavaManager {
             throws Exception {
         String os = isWindows() ? "windows" : (isMac() ? "mac" : "linux");
         String arch = isAarch64() ? "aarch64" : "x64";
+
+        Path cacheDir = Constants.JAVA_DIR.resolve(".cache");
+        Files.createDirectories(cacheDir);
+
+        // ---- 1. 优先国内镜像（清华 TUNA 的 Adoptium 目录）----
+        //
+        // Adoptium 官方 API 拿到的是 github.com 的链接，国内拉 130MB+
+        // 基本只有几十 KB/s，甚至直接被 TLS 阻断。
+        // 清华镜像实测 8 MB/s，而且 8/11/17/21/25 与全平台架构都齐。
+        String mirrorUrl = findOnTuna(major, os, arch);
+        if (mirrorUrl != null) {
+            String fileName = mirrorUrl.substring(mirrorUrl.lastIndexOf('/') + 1);
+            Path archive = cacheDir.resolve(fileName);
+            onStage.accept("从清华镜像下载 Java " + major + " ...");
+            try {
+                // 镜像稳定，用多线程下载
+                Downloader.download(List.of(mirrorUrl), archive, null, null);
+                Path javaBin = extractAndVerify(archive, fileName, major, onStage);
+                Files.deleteIfExists(archive);
+                return javaBin;
+            } catch (Exception e) {
+                Log.warn("清华镜像下载 Java " + major + " 失败，改用 Adoptium 官方: "
+                        + e.getMessage());
+                try {
+                    Files.deleteIfExists(archive);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        // ---- 2. 回退：Adoptium API + GitHub 镜像 ----
         String url = String.format("%s?architecture=%s&image_type=jdk&os=%s&vendor=eclipse",
                 String.format(ADOPTIUM_API, major), arch, os);
 
@@ -410,13 +453,10 @@ public final class JavaManager {
         JsonNode pkg = first.path("binary").path("package");
         String link = pkg.path("link").asText();
         String name = pkg.path("name").asText("jdk.zip");
-        String sha = pkg.path("checksum").asText("");
         if (link.isBlank()) {
             throw new IllegalStateException("下载链接为空");
         }
 
-        Path cacheDir = Constants.JAVA_DIR.resolve(".cache");
-        Files.createDirectories(cacheDir);
         Path archive = cacheDir.resolve(name);
 
         onStage.accept("下载 Java " + major + "（"
@@ -455,6 +495,47 @@ public final class JavaManager {
             }
         }
 
+        Path javaBin = extractAndVerify(archive, name, major, onStage);
+        Files.deleteIfExists(archive);
+        return javaBin;
+    }
+
+    /**
+     * 在清华 TUNA 镜像的 Adoptium 目录里找指定版本的安装包。
+     *
+     * <p>目录形如 {@code /Adoptium/21/jdk/x64/windows/}，
+     * 里面通常只有最新一个包，所以直接解析 HTML 取最新的
+     * {@code .zip}（Windows）或 {@code .tar.gz}（其它平台）。</p>
+     *
+     * @return 下载地址；找不到返回 null
+     */
+    private static String findOnTuna(int major, String os, String arch) {
+        String dir = String.format("%s/%d/jdk/%s/%s/", TUNA_ADOPTIUM, major, arch, os);
+        try {
+            String html = Http.getText(dir, java.time.Duration.ofSeconds(15));
+            if (html == null || html.isBlank()) return null;
+
+            // 抓出目录里的包名，取最新的一个（文件名里带版本号，按字典序最大即最新）
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("([A-Za-z0-9._+-]+\\.(?:zip|tar\\.gz))")
+                    .matcher(html);
+            java.util.TreeSet<String> found = new java.util.TreeSet<>();
+            while (m.find()) found.add(m.group(1));
+            if (found.isEmpty()) return null;
+
+            String best = found.last();
+            Log.info("清华镜像 Java " + major + ": " + best);
+            return dir + best;
+        } catch (Exception e) {
+            Log.warn("查询清华 Java 镜像失败: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** 解压安装包并校验完整性，返回 java 可执行文件路径 */
+    private static Path extractAndVerify(Path archive, String name, int major,
+                                         java.util.function.Consumer<String> onStage)
+            throws Exception {
         onStage.accept("解压 Java...");
         Path target = Constants.JAVA_DIR.resolve("jdk-" + major);
         if (Files.isDirectory(target)) {
@@ -485,7 +566,6 @@ public final class JavaManager {
                     + "可能是下载中断，请重试。");
         }
 
-        Files.deleteIfExists(archive);
         onStage.accept("Java " + major + " 安装完成: " + javaBin);
         return javaBin;
     }

@@ -55,12 +55,97 @@ public final class HomePage {
     private AccountManager.Account account;
     private volatile boolean gameRunning = false;
 
+    /** 当前实际在跑的那个 launcher（可能是某个额外目录的实例） */
+    private volatile GameLauncher activeLauncher;
+
     public HomePage(MainWindow window, Config config) {
         this.window = window;
         this.config = config;
         this.versionManager = new VersionManager(null);
         this.gameLauncher = new GameLauncher(Constants.MC_DIR);
         build();
+    }
+
+    // ---------------- 多目录（"添加已有文件夹"）----------------
+
+    /**
+     * 用户额外添加的 .minecraft 目录（不含主目录）。
+     *
+     * <p>存在配置 {@code extra_mc_dirs} 里，一行一个绝对路径。
+     * 这些目录下的 {@code versions/} 会和主目录一起列进实例选择。</p>
+     */
+    private List<java.nio.file.Path> extraMcDirs() {
+        List<java.nio.file.Path> out = new ArrayList<>();
+        String raw = config.getString("extra_mc_dirs");
+        if (raw == null || raw.isBlank()) return out;
+        for (String line : raw.split("\\R")) {
+            String s = line.trim();
+            if (s.isEmpty()) continue;
+            try {
+                java.nio.file.Path p = java.nio.file.Path.of(s);
+                if (Files.isDirectory(p) && !out.contains(p)
+                        && !p.equals(Constants.MC_DIR)) {
+                    out.add(p);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    private void saveExtraMcDirs(List<java.nio.file.Path> dirs) {
+        StringBuilder sb = new StringBuilder();
+        for (java.nio.file.Path p : dirs) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(p.toAbsolutePath());
+        }
+        config.set("extra_mc_dirs", sb.toString()).save();
+    }
+
+    /** 主目录 + 额外目录 */
+    private List<java.nio.file.Path> allMcDirs() {
+        List<java.nio.file.Path> out = new ArrayList<>();
+        out.add(Constants.MC_DIR);
+        out.addAll(extraMcDirs());
+        return out;
+    }
+
+    /** 某个目录下装了哪些版本（扫 versions/&lt;id&gt;/&lt;id&gt;.json） */
+    private static List<String> versionsIn(java.nio.file.Path mcDir) {
+        List<String> out = new ArrayList<>();
+        java.nio.file.Path vdir = mcDir.resolve("versions");
+        if (!Files.isDirectory(vdir)) return out;
+        try (var s = Files.list(vdir)) {
+            s.filter(Files::isDirectory).forEach(d -> {
+                String id = d.getFileName().toString();
+                if (Files.isRegularFile(d.resolve(id + ".json"))) out.add(id);
+            });
+        } catch (Exception ignored) {
+        }
+        out.sort(String.CASE_INSENSITIVE_ORDER);
+        return out;
+    }
+
+    /** 当前选中实例所在的目录 */
+    private java.nio.file.Path currentMcDir() {
+        String raw = config.getString("current_mc_dir");
+        if (raw != null && !raw.isBlank()) {
+            try {
+                java.nio.file.Path p = java.nio.file.Path.of(raw);
+                if (Files.isDirectory(p)) return p;
+            } catch (Exception ignored) {
+            }
+        }
+        return Constants.MC_DIR;
+    }
+
+    /** 读版本 JSON（从指定目录） */
+    private static com.fasterxml.jackson.databind.JsonNode readVersionJsonIn(
+            java.nio.file.Path mcDir, String versionId) throws Exception {
+        java.nio.file.Path json = mcDir.resolve("versions").resolve(versionId)
+                .resolve(versionId + ".json");
+        return com.simplemc.launcher.util.Http.MAPPER
+                .readTree(Files.readAllBytes(json));
     }
 
     public BorderPane root() {
@@ -322,7 +407,12 @@ public final class HomePage {
             a.initOwner(window.stage());
             a.showAndWait().ifPresent(bt -> {
                 if (bt == ButtonType.YES) {
-                    gameLauncher.stop();
+                    // 停掉当前实例对应的那个 launcher（可能是额外目录的）
+                    if (activeLauncher != null) {
+                        activeLauncher.stop();
+                    } else {
+                        gameLauncher.stop();
+                    }
                     setGameRunning(false);
                 }
             });
@@ -338,17 +428,17 @@ public final class HomePage {
         // 选 Java。
         // 优先用版本 JSON 里声明的 javaVersion.majorVersion，
         // 按版本号猜对新命名（26.x）会算错（实测 26.4-pre-1 被算成 Java 8）。
+        // 版本 JSON 要从实例所在目录读，额外添加的目录也适用。
+        final java.nio.file.Path mcDir = currentMcDir();
         int required = 17;
         try {
-            com.fasterxml.jackson.databind.JsonNode vjson =
-                    new com.simplemc.launcher.core.VersionManager(null)
-                            .readVersionJson(versionId);
+            com.fasterxml.jackson.databind.JsonNode vjson = readVersionJsonIn(mcDir, versionId);
             required = JavaManager.requiredJavaMajor(versionId, vjson);
         } catch (Exception e) {
             com.simplemc.launcher.util.Log.warn(
                     "读取版本 JSON 失败，按版本号推断 Java: " + e.getMessage());
             required = JavaManager.requiredJavaMajor(
-                    new com.simplemc.launcher.core.InstanceManager(Constants.MC_DIR)
+                    new com.simplemc.launcher.core.InstanceManager(mcDir)
                             .resolveBaseVersion(versionId));
         }
         com.simplemc.launcher.util.Log.info("该版本需要 Java " + required);
@@ -386,7 +476,11 @@ public final class HomePage {
         window.setProgress("正在启动 " + versionId + " ...", 0.3, "");
         CompletableFuture.runAsync(() -> {
             try {
-                Process p = gameLauncher.launch(opt);
+                // 用实例所在目录来启动（额外添加的 .minecraft 也能直接跑）
+                GameLauncher launcher = mcDir.equals(Constants.MC_DIR)
+                        ? gameLauncher : new GameLauncher(mcDir);
+                activeLauncher = launcher;
+                Process p = launcher.launch(opt);
                 Platform.runLater(() -> {
                     setGameRunning(true);
                     window.setProgress("游戏运行中", 1.0, "");
@@ -535,20 +629,35 @@ public final class HomePage {
         rightBox.getChildren().addAll(search, scroll);
         overlay.setCenter(rightBox);
 
-        // 异步加载实例
+        // 异步加载实例（主目录 + 用户添加的额外目录）
         CompletableFuture.runAsync(() -> {
-            List<String> versions = versionManager.installedVersions();
+            List<InstanceEntry> entries = new ArrayList<>();
+            for (java.nio.file.Path dir : allMcDirs()) {
+                InstanceManager im = new InstanceManager(dir);
+                for (String id : versionsIn(dir)) {
+                    String display;
+                    String base;
+                    try {
+                        display = im.displayName(id);
+                        base = im.resolveBaseVersion(id);
+                    } catch (Exception e) {
+                        display = id;
+                        base = id;
+                    }
+                    entries.add(new InstanceEntry(dir, id, display, base));
+                }
+            }
             Platform.runLater(() -> {
-                if (versions.isEmpty()) {
+                if (entries.isEmpty()) {
                     Label empty = new Label("还没有安装任何版本，请先到「下载」页面安装");
                     empty.setStyle("-fx-text-fill: " + Theme.TEXT_MUTED + ";");
                     listBox.getChildren().add(empty);
                     return;
                 }
-                renderInstanceList(listBox, versions, "");
+                renderInstanceList(listBox, entries, "");
                 // 搜索过滤
                 search.textProperty().addListener((obs, was, now) ->
-                        renderInstanceList(listBox, versions,
+                        renderInstanceList(listBox, entries,
                                 now == null ? "" : now.trim().toLowerCase()));
             });
         });
@@ -556,23 +665,24 @@ public final class HomePage {
         window.showOverlay(overlay);
     }
 
-    /** 渲染实例列表（带搜索过滤） */
-    private void renderInstanceList(VBox listBox, List<String> versions, String keyword) {
-        listBox.getChildren().clear();
-        InstanceManager im = new InstanceManager(Constants.MC_DIR);
-        String current = config.getString("current_version");
+    /** 一条实例记录：来自哪个目录、版本 ID、显示名、基础版本 */
+    private record InstanceEntry(java.nio.file.Path dir, String id,
+                                 String display, String base) {}
 
-        // 分组：普通版本 / 带加载器或整合包
-        List<String[]> rows = new ArrayList<>();
-        for (String v : versions) {
-            String display = im.displayName(v);
-            String base = im.resolveBaseVersion(v);
+    /** 渲染实例列表（带搜索过滤） */
+    private void renderInstanceList(VBox listBox, List<InstanceEntry> entries, String keyword) {
+        listBox.getChildren().clear();
+        String current = config.getString("current_version");
+        java.nio.file.Path currentDir = currentMcDir();
+
+        List<InstanceEntry> rows = new ArrayList<>();
+        for (InstanceEntry e : entries) {
             if (!keyword.isEmpty()
-                    && !v.toLowerCase().contains(keyword)
-                    && !display.toLowerCase().contains(keyword)) {
+                    && !e.id().toLowerCase().contains(keyword)
+                    && !e.display().toLowerCase().contains(keyword)) {
                 continue;
             }
-            rows.add(new String[]{v, display, base});
+            rows.add(e);
         }
 
         if (rows.isEmpty()) {
@@ -587,11 +697,12 @@ public final class HomePage {
                 + Theme.PRIMARY + "; -fx-padding: 2 0 4 4;");
         listBox.getChildren().add(header);
 
-        for (String[] row : rows) {
-            String id = row[0];
-            String display = row[1];
-            String base = row[2];
-            boolean selected = id.equals(current);
+        for (InstanceEntry e : rows) {
+            String id = e.id();
+            String display = e.display();
+            String base = e.base();
+            boolean fromMain = e.dir().equals(Constants.MC_DIR);
+            boolean selected = id.equals(current) && e.dir().equals(currentDir);
 
             HBox item = new HBox(10);
             item.setAlignment(Pos.CENTER_LEFT);
@@ -612,8 +723,16 @@ public final class HomePage {
             Label nameLbl = new Label(display);
             nameLbl.setStyle("-fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: "
                     + Theme.TEXT + ";");
-            Label subLbl = new Label(base + (id.equals(display) ? "" : "  ·  " + id));
-            subLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+
+            StringBuilder sub = new StringBuilder(base);
+            if (!id.equals(display)) sub.append("  ·  ").append(id);
+            // 额外目录的实例标注来源，避免和主目录同名版本混淆
+            if (!fromMain) {
+                sub.append("  ·  ").append(e.dir().getFileName());
+            }
+            Label subLbl = new Label(sub.toString());
+            subLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: "
+                    + (fromMain ? Theme.TEXT_MUTED : Theme.PRIMARY) + ";");
             info.getChildren().addAll(nameLbl, subLbl);
 
             // 右侧：操作按钮
@@ -622,18 +741,18 @@ public final class HomePage {
 
             Button fav = iconButton("♡", "收藏");
             Button open = iconButton("📂", "打开目录");
-            open.setOnAction(e -> {
+            open.setOnAction(ev -> {
                 try {
                     java.awt.Desktop.getDesktop().open(
-                            Constants.MC_DIR.resolve("versions").resolve(id).toFile());
+                            e.dir().resolve("versions").resolve(id).toFile());
                 } catch (Exception ex) {
                     Log.warn("打开目录失败: " + ex.getMessage());
                 }
             });
             Button del = iconButton("🗑", "删除实例");
-            del.setOnAction(e -> deleteInstance(id, display));
+            del.setOnAction(ev -> deleteInstance(e.dir(), id, display));
             Button cfg = iconButton("⚙", "实例设置");
-            cfg.setOnAction(e -> {
+            cfg.setOnAction(ev -> {
                 window.closeOverlay();
                 window.switchTo("设置");
             });
@@ -641,12 +760,14 @@ public final class HomePage {
 
             item.getChildren().addAll(info, actions);
 
-            // 点击整行切换实例
-            item.setOnMouseClicked(e -> {
-                config.set("current_version", id).save();
+            // 点击整行切换实例（同时记住它属于哪个目录）
+            item.setOnMouseClicked(ev -> {
+                config.set("current_version", id);
+                config.set("current_mc_dir", e.dir().toAbsolutePath().toString());
+                config.save();
                 refreshVersionLabel();
-                Log.info("已选择实例: " + id + " (" + display + ")");
-                renderInstanceList(listBox, versions, keyword);
+                Log.info("已选择实例: " + id + " (" + display + ") @ " + e.dir());
+                renderInstanceList(listBox, entries, keyword);
             });
 
             listBox.getChildren().add(item);
@@ -663,23 +784,100 @@ public final class HomePage {
         return b;
     }
 
-    /** 添加已有实例文件夹 */
+    /**
+     * 添加已有实例文件夹。
+     *
+     * <p>用户可能已经有别的 .minecraft（原版启动器、其它启动器、备份），
+     * 这里让他直接指过去，把那个目录下的 {@code versions/} 合并到实例列表，
+     * 不用把文件搬过来。</p>
+     *
+     * <p>选目录时两种都接受：</p>
+     * <ul>
+     *   <li>直接选 {@code .minecraft} 目录（里面有 versions/）</li>
+     *   <li>选其父目录也能识别（会自动往下找一层 .minecraft）</li>
+     * </ul>
+     */
     private void addExistingInstanceFolder() {
         javafx.stage.DirectoryChooser dc = new javafx.stage.DirectoryChooser();
-        dc.setTitle("选择一个包含 minecraft 版本 JSON 的文件夹");
-        java.io.File dir = dc.showDialog(window.stage());
-        if (dir == null) return;
-        Log.info("添加实例文件夹: " + dir.getAbsolutePath());
-        showInfo("已记录该文件夹：\n" + dir.getAbsolutePath()
-                + "\n\n提示：把该文件夹下的版本复制到 .minecraft/versions/ 即可被识别。");
+        dc.setTitle("选择包含 versions 文件夹的 .minecraft 目录");
+        java.io.File picked = dc.showDialog(window.stage());
+        if (picked == null) return;
+
+        java.nio.file.Path dir = resolveMinecraftDir(picked.toPath());
+        if (dir == null) {
+            showError("这个文件夹里没有游戏版本",
+                    "在下面这些位置都没找到有效的版本（缺少 versions/<版本名>/<版本名>.json）：\n"
+                    + picked.getAbsolutePath());
+            return;
+        }
+
+        List<String> found = versionsIn(dir);
+        if (found.isEmpty()) {
+            showError("这个文件夹里没有游戏版本",
+                    dir + " 下的 versions 目录是空的。");
+            return;
+        }
+
+        // 已经是主目录就没必要重复添加
+        if (dir.toAbsolutePath().normalize()
+                .equals(Constants.MC_DIR.toAbsolutePath().normalize())) {
+            showInfo("这就是当前正在使用的 .minecraft 目录，已经在列表里了。");
+            return;
+        }
+
+        List<java.nio.file.Path> extras = extraMcDirs();
+        boolean already = extras.stream().anyMatch(p -> p.toAbsolutePath().normalize()
+                .equals(dir.toAbsolutePath().normalize()));
+        if (!already) {
+            extras.add(dir);
+            saveExtraMcDirs(extras);
+        }
+
+        Log.info("添加实例目录: " + dir + "（" + found.size() + " 个版本）");
+        showInfo((already ? "该文件夹已在列表中：" : "已添加文件夹：")
+                + "\n" + dir
+                + "\n\n识别到 " + found.size() + " 个版本：\n  "
+                + String.join("\n  ", found));
+
+        // 立刻刷新实例选择界面
+        showInstancePicker();
     }
 
-    /** 删除实例 */
-    private void deleteInstance(String id, String display) {
+    /**
+     * 从用户选的目录里找出真正的 .minecraft。
+     *
+     * <p>选中的可能就是 .minecraft；也可能选的是它的父目录（比如
+     * {@code E:\Games\.minecraft} 点成了 {@code E:\Games}）。
+     * 这里按「自身 → 自身/.minecraft → 子目录里任一带 versions 的」顺序找。</p>
+     */
+    private static java.nio.file.Path resolveMinecraftDir(java.nio.file.Path picked) {
+        if (picked == null) return null;
+
+        // 1. 自己就是 .minecraft（有 versions 且里面有版本）
+        if (!versionsIn(picked).isEmpty()) return picked;
+
+        // 2. 自己下面的一层 .minecraft
+        java.nio.file.Path nested = picked.resolve(".minecraft");
+        if (!versionsIn(nested).isEmpty()) return nested;
+
+        // 3. 任意一层子目录里带 versions 的（比如 MCBBS 整合包实例目录）
+        try (var s = Files.list(picked)) {
+            var hit = s.filter(Files::isDirectory)
+                    .filter(p -> !versionsIn(p).isEmpty())
+                    .findFirst();
+            if (hit.isPresent()) return hit.get();
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** 删除实例（可指定所在目录） */
+    private void deleteInstance(java.nio.file.Path mcDir, String id, String display) {
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
         confirm.setTitle("删除实例");
         confirm.setHeaderText("确定要删除该实例吗？");
         confirm.setContentText("实例: " + display + "\nID: " + id
+                + "\n位置: " + mcDir.resolve("versions").resolve(id)
                 + "\n\n这会永久删除该实例的所有文件，不可恢复。");
         confirm.initOwner(window.stage());
         confirm.showAndWait().ifPresent(bt -> {
@@ -687,7 +885,7 @@ public final class HomePage {
                     && bt != javafx.scene.control.ButtonType.YES) return;
             CompletableFuture.runAsync(() -> {
                 try {
-                    java.nio.file.Path dir = Constants.MC_DIR.resolve("versions").resolve(id);
+                    java.nio.file.Path dir = mcDir.resolve("versions").resolve(id);
                     if (Files.isDirectory(dir)) {
                         try (var s = Files.walk(dir)) {
                             s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
@@ -696,7 +894,14 @@ public final class HomePage {
                         }
                     }
                     Platform.runLater(() -> {
-                        Log.info("已删除实例: " + id);
+                        Log.info("已删除实例: " + id + " @ " + mcDir);
+                        // 删掉的正好是当前选中项时，清空选择并回到主目录
+                        if (id.equals(config.getString("current_version"))
+                                && mcDir.equals(currentMcDir())) {
+                            config.set("current_version", "");
+                            config.set("current_mc_dir", "");
+                            config.save();
+                        }
                         showInstancePicker();
                     });
                 } catch (Exception e) {
