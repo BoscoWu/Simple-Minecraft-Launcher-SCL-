@@ -34,6 +34,7 @@ public final class Config {
         defaults.put("username", "Steve");
         defaults.put("max_mem", "2048");
         defaults.put("min_mem", "1024");
+        defaults.put("mem_unit", "MB");
         defaults.put("jvm_args", "");
         defaults.put("game_args", "");
         defaults.put("java_path", "");

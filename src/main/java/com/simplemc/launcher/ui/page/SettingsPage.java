@@ -45,9 +45,11 @@ public final class SettingsPage {
     private Slider minMemSlider;
     private Label maxMemLabel;
     private Label minMemLabel;
-    /** 手动输入内存（MB），和滑块双向同步 */
+    /** 手动输入内存（按所选单位显示），和滑块双向同步 */
     private TextField maxMemField;
     private TextField minMemField;
+    /** 内存单位：MB / GB */
+    private ComboBox<String> memUnitCombo;
     /** 防止输入框和滑块互相触发无限循环 */
     private boolean syncingMem;
     private ComboBox<String> javaCombo;
@@ -178,30 +180,44 @@ public final class SettingsPage {
         minMemSlider.setBlockIncrement(256);
         minMemSlider.setMaxWidth(Double.MAX_VALUE);
 
-        maxMemField = memField(cfgMax);
-        minMemField = memField(cfgMin);
+        // 单位切换（MB / GB）。内部一律用 MB 存，显示时按单位换算，
+        // 这样换单位不会改动实际内存值。
+        memUnitCombo = new ComboBox<>();
+        memUnitCombo.getItems().addAll("MB", "GB");
+        String savedUnit = config.getString("mem_unit");
+        memUnitCombo.setValue("GB".equalsIgnoreCase(savedUnit) ? "GB" : "MB");
+        memUnitCombo.setPrefWidth(80);
+        memUnitCombo.valueProperty().addListener((o, a, b) -> {
+            if (syncingMem) return;
+            // 换单位只改显示，不动实际值
+            refreshMemFields();
+            config.set("mem_unit", b).save();
+        });
+
+        maxMemField = memField();
+        minMemField = memField();
 
         maxMemLabel = new Label();
         maxMemLabel.setStyle("-fx-text-fill: " + Theme.PRIMARY + "; -fx-font-weight: bold;");
         minMemLabel = new Label();
         minMemLabel.setStyle("-fx-text-fill: " + Theme.PRIMARY + "; -fx-font-weight: bold;");
 
+        refreshMemFields();
+
         // 滑块 → 输入框单向同步。
         // 顺序约束（Xmx >= Xms）统一由 commitMem 处理，
         // 拖完滑块后再规范一次，避免出现「滑块能拖出非法关系」。
         maxMemSlider.valueProperty().addListener((o, a, b) -> {
             if (syncingMem) return;
-            maxMemLabel.setText((int) Math.round(b.doubleValue()) + " MB");
             syncingMem = true;
-            maxMemField.setText(String.valueOf((int) Math.round(b.doubleValue())));
+            refreshMemFields();
             syncingMem = false;
             if (!maxMemSlider.isValueChanging()) commitMem();
         });
         minMemSlider.valueProperty().addListener((o, a, b) -> {
             if (syncingMem) return;
-            minMemLabel.setText((int) Math.round(b.doubleValue()) + " MB");
             syncingMem = true;
-            minMemField.setText(String.valueOf((int) Math.round(b.doubleValue())));
+            refreshMemFields();
             syncingMem = false;
             if (!minMemSlider.isValueChanging()) commitMem();
         });
@@ -211,26 +227,33 @@ public final class SettingsPage {
         autoMemCheck.setSelected(config.getBoolean("auto_memory"));
         autoMemCheck.selectedProperty().addListener((o, a, b) -> {
             for (javafx.scene.Node n : new javafx.scene.Node[]{
-                    maxMemField, minMemField, maxMemSlider, minMemSlider}) {
+                    maxMemField, minMemField, maxMemSlider, minMemSlider,
+                    memUnitCombo}) {
                 n.setDisable(b);
             }
         });
         for (javafx.scene.Node n : new javafx.scene.Node[]{
-                maxMemField, minMemField, maxMemSlider, minMemSlider}) {
+                maxMemField, minMemField, maxMemSlider, minMemSlider, memUnitCombo}) {
             n.setDisable(autoMemCheck.isSelected());
         }
+
+        HBox unitRow = new HBox(8);
+        unitRow.setAlignment(Pos.CENTER_LEFT);
+        Label unitTitle = new Label("单位:");
+        unitTitle.setMinWidth(120);
+        unitRow.getChildren().addAll(unitTitle, memUnitCombo);
 
         HBox maxRow = new HBox(8);
         maxRow.setAlignment(Pos.CENTER_LEFT);
         Label maxTitle = new Label("最大内存 (Xmx):");
         maxTitle.setMinWidth(120);
-        maxRow.getChildren().addAll(maxTitle, maxMemField, new Label("MB"));
+        maxRow.getChildren().addAll(maxTitle, maxMemField, maxMemLabel);
 
         HBox minRow = new HBox(8);
         minRow.setAlignment(Pos.CENTER_LEFT);
         Label minTitle = new Label("初始内存 (Xms):");
         minTitle.setMinWidth(120);
-        minRow.getChildren().addAll(minTitle, minMemField, new Label("MB"));
+        minRow.getChildren().addAll(minTitle, minMemField, minMemLabel);
 
         // 提示：本机物理内存
         long totalRamMb = totalPhysicalRamMb();
@@ -246,7 +269,7 @@ public final class SettingsPage {
         memHint.setWrapText(true);
         memHint.getStyleClass().add("muted");
 
-        memBox.getChildren().addAll(autoMemCheck, maxRow, maxMemSlider,
+        memBox.getChildren().addAll(autoMemCheck, unitRow, maxRow, maxMemSlider,
                 minRow, minMemSlider, memHint);
         page.getChildren().add(sectionCard("游戏内存", memBox));
 
@@ -496,37 +519,70 @@ public final class SettingsPage {
         try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
     }
 
+    /** 解析小数（GB 模式输入 6.5 这种），失败返回 def */
+    private static double parseDouble(String s, double def) {
+        if (s == null || s.isBlank()) return def;
+        try {
+            return Double.parseDouble(s.trim());
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
     // ---------------- 内存输入辅助 ----------------
 
-    /** 内存输入框：只允许数字，宽度固定 */
-    private TextField memField(int initial) {
-        TextField f = new TextField(String.valueOf(initial));
+    /** 当前是否用 GB 显示 */
+    private boolean memUnitGb() {
+        return memUnitCombo != null && "GB".equals(memUnitCombo.getValue());
+    }
+
+    /** 把输入框里的文字（按当前单位）换算成 MB */
+    private int fieldTextToMb(String text) {
+        double v = parseDouble(text, 0);
+        return (int) Math.round(memUnitGb() ? v * 1024 : v);
+    }
+
+    /** MB → 当前单位的显示文字 */
+    private String mbToDisplay(int mb) {
+        if (!memUnitGb()) return String.valueOf(mb);
+        double g = mb / 1024.0;
+        if (Math.abs(g - Math.rint(g)) < 0.001) return String.valueOf((int) Math.rint(g));
+        return String.format("%.1f", g);
+    }
+
+    /** 内存输入框（单位由下拉框决定） */
+    private TextField memField() {
+        TextField f = new TextField();
         f.setPrefWidth(90);
         f.setMaxWidth(90);
-        f.setPromptText("MB");
-        // 只接受数字，最多 5 位
-        f.setTextFormatter(new javafx.scene.control.TextFormatter<>(change ->
-                change.getControlNewText().matches("\\d{0,5}") ? change : null));
+        // 只允许数字；GB 模式允许一位小数（如 6.5）
+        f.setTextFormatter(new javafx.scene.control.TextFormatter<>(change -> {
+            String t = change.getControlNewText();
+            boolean ok = memUnitGb()
+                    ? t.matches("\\d{0,3}(\\.\\d{0,2})?")
+                    : t.matches("\\d{0,6}");
+            return ok ? change : null;
+        }));
 
         // 输入过程中只让滑块跟着走，不做任何补偿 ——
         // 边打字边纠正（比如刚打入 "6" 就被改成别的）体验很差。
         // 范围与顺序的统一处理放到 commitMem() 里（回车 / 失焦时）。
         f.textProperty().addListener((o, a, b) -> {
             if (syncingMem) return;
-            int v = parseInt(b, -1);
-            if (v < 0) return;
+            int mb = fieldTextToMb(b);
+            if (mb <= 0) return;
             syncingMem = true;
             if (f == maxMemField) {
-                maxMemSlider.setValue(clamp(maxMemSlider, v));
-                maxMemLabel.setText(v + " MB");
+                maxMemSlider.setValue(clamp(maxMemSlider, mb));
+                maxMemLabel.setText(mbToDisplay(mb) + " " + memUnitCombo.getValue());
             } else {
-                minMemSlider.setValue(clamp(minMemSlider, v));
-                minMemLabel.setText(v + " MB");
+                minMemSlider.setValue(clamp(minMemSlider, mb));
+                minMemLabel.setText(mbToDisplay(mb) + " " + memUnitCombo.getValue());
             }
             syncingMem = false;
         });
 
-        // 回车或失焦：把两个值一起规范化，再写回控件
+        // 回车或失焦：规范化 + 立即写进配置（不用再点「保存设置」）
         f.setOnAction(e -> commitMem());
         f.focusedProperty().addListener((o, was, now) -> {
             if (!now) commitMem();
@@ -538,8 +594,23 @@ public final class SettingsPage {
         return Math.max(s.getMin(), Math.min(s.getMax(), v));
     }
 
+    /** 按当前单位和滑块的值刷新两个输入框和标签 */
+    private void refreshMemFields() {
+        if (maxMemField == null || minMemSlider == null) return;
+        int max = (int) Math.round(maxMemSlider.getValue());
+        int min = (int) Math.round(minMemSlider.getValue());
+        String unit = memUnitCombo == null ? "MB" : memUnitCombo.getValue();
+        maxMemField.setText(mbToDisplay(max));
+        minMemField.setText(mbToDisplay(min));
+        maxMemLabel.setText(mbToDisplay(max) + " " + unit);
+        minMemLabel.setText(mbToDisplay(min) + " " + unit);
+    }
+
     /**
-     * 规范化内存设置并写回控件。
+     * 规范化内存设置，写回控件，并<b>立即保存到配置</b>。
+     *
+     * <p>之前改完内存必须再点「保存设置」才生效，很多人改完直接启动游戏，
+     * 结果还是旧值（日志里能看到 -Xmx2048m 没变）。现在改完就落盘。</p>
      *
      * <p>规则：</p>
      * <ul>
@@ -551,21 +622,28 @@ public final class SettingsPage {
     private void commitMem() {
         if (maxMemField == null || minMemField == null) return;
 
-        int max = parseInt(maxMemField.getText(), 2048);
-        int min = parseInt(minMemField.getText(), 1024);
+        int max = fieldTextToMb(maxMemField.getText());
+        int min = fieldTextToMb(minMemField.getText());
+        if (max <= 0) max = (int) Math.round(maxMemSlider.getValue());
+        if (min <= 0) min = (int) Math.round(minMemSlider.getValue());
 
         max = Math.max(512, Math.min(65536, max));
         min = Math.max(256, Math.min(65536, min));
         if (max < min) max = min;
 
         syncingMem = true;
-        maxMemField.setText(String.valueOf(max));
-        minMemField.setText(String.valueOf(min));
         maxMemSlider.setValue(max);
         minMemSlider.setValue(min);
-        maxMemLabel.setText(max + " MB");
-        minMemLabel.setText(min + " MB");
         syncingMem = false;
+        refreshMemFields();
+
+        // 立即生效，不必再点保存
+        config.set("max_mem", String.valueOf(max))
+                .set("min_mem", String.valueOf(min))
+                .set("mem_unit", memUnitCombo == null ? "MB" : memUnitCombo.getValue())
+                .set("auto_memory", autoMemCheck != null && autoMemCheck.isSelected())
+                .save();
+        Log.info("内存已更新: Xmx=" + max + "MB, Xms=" + min + "MB");
     }
 
     /**
@@ -805,11 +883,12 @@ public final class SettingsPage {
                 .set("game_args", gameArgsField.getText())
                 .set("isolate_versions", String.valueOf(isolateCheck.isSelected()))
                 .set("auto_memory", autoMemCheck.isSelected())
-                // 以输入框为准：用户可能刚打完数字还没失焦就点了保存
-                .set("max_mem", String.valueOf(
-                        Math.max(512, Math.min(65536, parseInt(maxMemField.getText(), 2048)))))
-                .set("min_mem", String.valueOf(
-                        Math.max(256, Math.min(65536, parseInt(minMemField.getText(), 1024)))))
+                // 以输入框为准（按当前单位换算），用户可能刚打完还没失焦就点了保存
+                .set("max_mem", String.valueOf(Math.max(512, Math.min(65536,
+                        fieldTextToMb(maxMemField.getText())))))
+                .set("min_mem", String.valueOf(Math.max(256, Math.min(65536,
+                        fieldTextToMb(minMemField.getText())))))
+                .set("mem_unit", memUnitCombo == null ? "MB" : memUnitCombo.getValue())
                 .set("instance_isolation_mode", isolationCombo.getValue())
                 .set("custom_info", customInfoField.getText())
                 .set("launcher_visibility", visibleCombo.getValue())
