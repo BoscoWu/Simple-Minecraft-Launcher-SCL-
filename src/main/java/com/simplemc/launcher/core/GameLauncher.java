@@ -576,44 +576,74 @@ public final class GameLauncher {
         Path versionDir = mcDir.resolve("versions").resolve(versionId);
         Path gameDir = versionDir.resolve("game");
         try {
-            // 情况一：我们自己的隔离目录已存在，直接用
-            if (Files.isDirectory(gameDir)) {
-                for (String sub : CONTENT_SUBS) {
-                    Files.createDirectories(gameDir.resolve(sub));
-                }
-                return gameDir;
-            }
+            // 先判断两边谁真有内容。
+            //
+            // 之前一上来就「有 game 目录就用它」，结果踩坑：
+            // 旧版本启动器给 PCL 版本建过一个空的 game/，
+            // 之后启动就一直用这个空目录，而 PCL 的模组在
+            // versions/<id>/mods 里，看起来就是「模组没加载」。
+            // 所以必须先看内容，而不是只看目录存不存在。
+            String versionContent = findExistingContent(versionDir);
+            String gameContent = Files.isDirectory(gameDir)
+                    ? findExistingContent(gameDir) : null;
 
-            // 情况二：版本目录里已经有模组/存档/配置 ——
-            // 说明这个版本本来就是隔离的（PCL、HMCL 都是这么放的：
-            // versions/<id>/mods、versions/<id>/config …）。
-            // 这时必须把游戏目录指向版本目录本身，
-            // 否则游戏会在空的 game/mods 里找模组，表现就是「模组没加载」。
-            String existing = findExistingContent(versionDir);
-            if (existing != null) {
-                Log.info("版本 " + versionId + " 自带隔离目录（发现 " + existing
-                        + "），直接把游戏目录指向 " + versionDir);
+            if (versionContent != null && gameContent == null) {
+                // 版本目录有真内容、我们的 game/ 是空的（或不存在）：
+                // 这就是 PCL / HMCL 的隔离实例，直接用版本目录本身。
+                Log.info("版本 " + versionId + " 自带隔离目录（发现 " + versionContent
+                        + "），游戏目录 = " + versionDir);
                 for (String sub : CONTENT_SUBS) {
                     Files.createDirectories(versionDir.resolve(sub));
+                }
+                // 空的 game/ 留着只会让人误会，删掉（里面没东西）
+                if (Files.isDirectory(gameDir)) {
+                    try {
+                        deleteEmptyTree(gameDir);
+                        Log.info("已清理空的隔离目录: " + gameDir);
+                    } catch (Exception ignored) {
+                    }
                 }
                 return versionDir;
             }
 
-            // 情况三：全新隔离 —— 建 game/ 并从共享目录复制一份
+            if (gameContent != null) {
+                // 我们自己的隔离目录里有内容，继续用它
+                for (String sub : CONTENT_SUBS) {
+                    Files.createDirectories(gameDir.resolve(sub));
+                }
+                Log.info("使用隔离目录 " + gameDir + "（发现 " + gameContent + "）");
+                return gameDir;
+            }
+
+            // 两边都没内容：建 game/ 并从共享目录复制一份
             Files.createDirectories(gameDir);
             for (String sub : CONTENT_SUBS) {
                 Files.createDirectories(gameDir.resolve(sub));
             }
             long copied = copySharedContent(gameDir);
-            if (copied > 0) {
-                Log.info("已把共享数据复制到隔离目录 " + versionId
-                        + "/game（" + copied + " 项）");
-            }
+            Log.info("首次为该版本建立隔离目录 " + gameDir
+                    + (copied > 0 ? "（从共享目录复制 " + copied + " 项）" : "（共享目录没有可复制的内容）"));
         } catch (Exception e) {
             Log.warn("准备隔离目录失败，退回共享目录: " + e.getMessage());
             return mcDir;
         }
         return gameDir;
+    }
+
+    /** 只在目录（含子目录）里没有任何文件时才删除 */
+    private static void deleteEmptyTree(Path dir) throws Exception {
+        try (var s = Files.walk(dir)) {
+            boolean hasFile = s.anyMatch(Files::isRegularFile);
+            if (hasFile) return;
+        }
+        try (var s = Files.walk(dir)) {
+            s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (Exception ignored) {
+                }
+            });
+        }
     }
 
     /** 隔离目录里要保证存在的子目录 */
