@@ -305,8 +305,6 @@ public final class Theme {
 
         /* loading overlay */
         .overlay-bg { -fx-background-color: rgba(255,255,255,0.92); }
-        .splash-title { -fx-font-size: 20px; -fx-font-weight: bold; -fx-text-fill: %PRIMARY%; }
-        .splash-status { -fx-font-size: 12px; -fx-text-fill: %TEXT_MUTED%; }
         """.replace("%BG%", BG)
             .replace("%PRIMARY%", PRIMARY)
             .replace("%PRIMARY_HOVER%", PRIMARY_HOVER)

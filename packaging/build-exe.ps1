@@ -32,6 +32,7 @@ $work       = Join-Path $proj "target\singleexe"
 $outDir     = Join-Path $proj "target\dist"
 $payloadDir = Join-Path $work "payload"
 $jreDir     = Join-Path $payloadDir "jre"
+$icon       = Join-Path $proj "src\main\resources\icon.ico"
 $appDir     = Join-Path $payloadDir "app"
 
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
@@ -81,6 +82,87 @@ if ($LASTEXITCODE -ne 0) { throw "jlink 失败" }
 $jreSize = (Get-ChildItem $jreDir -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("    JRE: {0:N1} MB" -f ($jreSize / 1MB))
 
+# ---------- 2.5 给 javaw.exe 换图标 ----------
+#
+# 启动器实际跑在 jlink 出来的 javaw.exe 里，任务管理器（详细信息视图）
+# 显示的是这个 exe 的映像图标，也就是 Java 咖啡杯。JavaFX 只能改窗口图标，
+# 改不了它。所以这里直接把 javaw.exe 自己的图标资源替换掉。
+#
+# 用 kernel32 的 BeginUpdateResource / UpdateResource / EndUpdateResource，
+# 就是 rcedit 干的事，不需要额外工具。
+Write-Host "==> 给 javaw.exe 换图标"
+$javawExe = Join-Path $jreDir "bin\javaw.exe"
+if ((Test-Path $javawExe) -and (Test-Path $icon)) {
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class SclIconRes {
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    public static extern IntPtr BeginUpdateResource(string file, bool deleteExisting);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern bool UpdateResource(IntPtr h, IntPtr type, IntPtr name, ushort lang, byte[] data, int size);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern bool EndUpdateResource(IntPtr h, bool discard);
+}
+'@ -ErrorAction Stop
+
+        $icoBytes = [System.IO.File]::ReadAllBytes($icon)
+        $imgCount = [BitConverter]::ToUInt16($icoBytes, 4)
+        $entries = @()
+        for ($i = 0; $i -lt $imgCount; $i++) {
+            $off = 6 + $i * 16
+            $entries += [pscustomobject]@{
+                W = $icoBytes[$off]
+                H = $icoBytes[$off + 1]
+                CC = $icoBytes[$off + 2]
+                Planes = [BitConverter]::ToUInt16($icoBytes, $off + 4)
+                Bpp = [BitConverter]::ToUInt16($icoBytes, $off + 6)
+                Size = [BitConverter]::ToUInt32($icoBytes, $off + 8)
+                Off = [BitConverter]::ToUInt32($icoBytes, $off + 12)
+            }
+        }
+
+        $hUp = [SclIconRes]::BeginUpdateResource($javawExe, $false)
+        if ($hUp -eq [IntPtr]::Zero) { throw "BeginUpdateResource 失败" }
+        try {
+            for ($i = 0; $i -lt $entries.Count; $i++) {
+                $e = $entries[$i]
+                $d = New-Object byte[] $e.Size
+                [Array]::Copy($icoBytes, $e.Off, $d, 0, $e.Size)
+                if (-not [SclIconRes]::UpdateResource($hUp, [IntPtr]3, [IntPtr]($i + 1), 0, $d, $e.Size)) {
+                    throw "写入 RT_ICON $($i + 1) 失败"
+                }
+            }
+            $ms = New-Object System.IO.MemoryStream
+            $bw = New-Object System.IO.BinaryWriter($ms)
+            $bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]$entries.Count)
+            for ($i = 0; $i -lt $entries.Count; $i++) {
+                $e = $entries[$i]
+                $bw.Write([byte]$e.W); $bw.Write([byte]$e.H); $bw.Write([byte]$e.CC); $bw.Write([byte]0)
+                $bw.Write([uint16]$e.Planes); $bw.Write([uint16]$e.Bpp)
+                $bw.Write([uint32]$e.Size); $bw.Write([uint16]($i + 1))
+            }
+            $bw.Flush()
+            $grp = $ms.ToArray()
+            $bw.Close()
+            if (-not [SclIconRes]::UpdateResource($hUp, [IntPtr]14, [IntPtr]1, 0, $grp, $grp.Length)) {
+                throw "写入 RT_GROUP_ICON 失败"
+            }
+            if (-not [SclIconRes]::EndUpdateResource($hUp, $false)) { throw "EndUpdateResource 失败" }
+        } catch {
+            [void][SclIconRes]::EndUpdateResource($hUp, $true)
+            throw
+        }
+        Write-Host ("    javaw.exe 图标已替换（{0} 个尺寸）" -f $entries.Count)
+    } catch {
+        # 换图标失败不该让整个构建失败，只是任务管理器里显示 Java 图标
+        Write-Host ("    [警告] 换图标失败，继续构建: " + $_.Exception.Message)
+    }
+} else {
+    Write-Host "    [警告] 找不到 javaw.exe 或 icon.ico，跳过"
+}
+
 # ---------- 3. 打 payload.zip ----------
 Write-Host "==> 打包 payload"
 $payloadZip = Join-Path $work "payload.zip"
@@ -99,7 +181,6 @@ if (-not $csc) { throw "找不到 csc.exe（需要 .NET Framework 4）" }
 
 $stubSrc = Join-Path $proj "packaging\LauncherStub.cs"
 $exe     = Join-Path $outDir "SimpleMCLauncher.exe"
-$icon    = Join-Path $proj "src\main\resources\icon.ico"
 
 # 参数必须逐个用数组元素传，不能写成 "/resource:$x,name"
 # （PowerShell 不会展开那种 token 里的变量）

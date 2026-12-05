@@ -101,11 +101,53 @@ public final class MainWindow {
 
         stage.show();
 
-        // 窗口显示后再设圆角：Windows 11 用 DWM 原生圆角，
-        // Windows 10 及非 Windows 保持直角。
-        applyWindowCorners();
-
         Log.info("主窗口已显示");
+
+        // 下面两件事都要起 PowerShell 去改窗口的 Win32 属性，
+        // 每次最多等 20 秒。绝对不能放在 UI 线程上 —— 否则窗口刚出来
+        // 就整个卡住。扔到后台线程，改失败了也只是外观差一点，
+        // 不影响使用。
+        applyWindowsChromeAsync();
+    }
+
+    /**
+     * 后台设置 Windows 窗口圆角和任务管理器图标。
+     *
+     * <p>两者都通过 PowerShell + P/Invoke 操作 HWND，需要等进程返回，
+     * 所以串行放在一个后台线程里跑，避免阻塞 UI。</p>
+     */
+    private void applyWindowsChromeAsync() {
+        if (!Constants.isWindows()) return;
+
+        Thread t = new Thread(() -> {
+            // 等窗口句柄真正就绪，也避开 JavaFX 自己设置图标的时机
+            sleepQuietly(500);
+
+            try {
+                com.simplemc.launcher.util.Win11Corners.applyByPlatform();
+            } catch (Exception e) {
+                Log.warn("设置窗口圆角失败: " + e.getMessage());
+            }
+
+            try {
+                java.nio.file.Path ico = com.simplemc.launcher.util.WinWindowIcon.extractIcon();
+                if (ico != null) {
+                    com.simplemc.launcher.util.WinWindowIcon.apply(ico);
+                }
+            } catch (Exception e) {
+                Log.warn("设置窗口图标失败: " + e.getMessage());
+            }
+        }, "win-chrome");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -126,23 +168,6 @@ public final class MainWindow {
         clip.widthProperty().bind(root.widthProperty());
         clip.heightProperty().bind(root.heightProperty());
         root.setClip(clip);
-    }
-
-    /**
-     * 按平台应用窗口圆角。
-     *
-     * <p>JavaFX 的无边框窗口不会自动获得系统圆角，需要调 DWM。
-     * 窗口刚 show 时句柄可能还没就绪，所以延迟一帧再试。</p>
-     */
-    private void applyWindowCorners() {
-        Runnable task = () -> {
-            if (!com.simplemc.launcher.util.Constants.isWindows()) return;
-            com.simplemc.launcher.util.Win11Corners.applyByPlatform();
-        };
-        // 窗口刚显示时可能还没完全就绪，延迟再补一次
-        javafx.application.Platform.runLater(task);
-        javafx.application.Platform.runLater(() ->
-                javafx.application.Platform.runLater(task));
     }
 
     // ---------------- 全局拖拽导入整合包 ----------------

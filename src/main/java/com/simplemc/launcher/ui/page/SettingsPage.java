@@ -278,16 +278,33 @@ public final class SettingsPage {
         dlBox.getChildren().add(sourceHint);
 
         // 下载器状态
-        boolean pyDl = com.simplemc.launcher.core.PythonDownloader.hasLauncherLib();
-        Label dlStatus = new Label(pyDl
-                ? "✓ 当前使用 Python 下载器（更快、更省内存）"
-                : "⚠ 未检测到 minecraft-launcher-lib，将使用内置下载器（较慢）。"
-                  + "可在命令行执行：pip install minecraft-launcher-lib");
+        //
+        // 这里不能同步探测：hasLauncherLib() 要起一个 Python 进程并等它返回，
+        // 放在构造函数里会把 UI 线程卡住好几秒。先显示「检测中」，
+        // 后台线程查完再回填。
+        Label dlStatus = new Label("正在检测下载器...");
         dlStatus.setWrapText(true);
-        dlStatus.setStyle(pyDl
-                ? "-fx-text-fill: #2e7d32;"
-                : "-fx-text-fill: #b26a00;");
+        dlStatus.getStyleClass().add("muted");
         dlBox.getChildren().add(dlStatus);
+
+        new Thread(() -> {
+            boolean pyDl;
+            try {
+                pyDl = com.simplemc.launcher.core.PythonDownloader.hasLauncherLib();
+            } catch (Exception e) {
+                pyDl = false;
+            }
+            final boolean ok = pyDl;
+            javafx.application.Platform.runLater(() -> {
+                dlStatus.setText(ok
+                        ? "✓ 当前使用 Python 下载器（更快、更省内存）"
+                        : "⚠ 未检测到 minecraft-launcher-lib，将使用内置下载器（较慢）。"
+                          + "可在命令行执行：pip install minecraft-launcher-lib");
+                dlStatus.setStyle(ok
+                        ? "-fx-text-fill: #2e7d32;"
+                        : "-fx-text-fill: #b26a00;");
+            });
+        }, "detect-py").start();
 
         page.getChildren().add(sectionCard("下载设置", dlBox));
 
