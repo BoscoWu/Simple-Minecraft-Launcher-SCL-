@@ -22,8 +22,70 @@ public final class InstanceMeta {
 
     private static final String KEY_NAMES = "instance_names";
     private static final String KEY_FAVS = "instance_favs";
+    /** 实例级覆盖项（内存 / Java / 隔离 / 窗口标题），一行一条 */
+    private static final String KEY_OPTS = "instance_opts";
 
     private InstanceMeta() {}
+
+    // ---------------- 实例级覆盖设置 ----------------
+
+    /**
+     * 读某个实例的覆盖项。
+     *
+     * <p>只记录用户显式设置过的项，没设置就返回空 Map，
+     * 启动时回落到全局设置。存法是
+     * {@code 目录|实例ID|key=value;key=value}。</p>
+     */
+    public static java.util.Map<String, String> options(Config cfg,
+                                                       java.nio.file.Path dir, String id) {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        String k = key(dir, id);
+        for (String[] row : rows(cfg.getString(KEY_OPTS))) {
+            if (!(row[0] + "|" + row[1]).equals(k)) continue;
+            if (row.length < 3 || row[2].isBlank()) continue;
+            for (String pair : row[2].split(";")) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                out.put(pair.substring(0, eq), pair.substring(eq + 1));
+            }
+        }
+        return out;
+    }
+
+    /** 读单个覆盖项；没设置返回 null */
+    public static String option(Config cfg, java.nio.file.Path dir, String id, String name) {
+        return options(cfg, dir, id).get(name);
+    }
+
+    /** 写一个覆盖项；value 传 null 表示清除该项 */
+    public static void setOption(Config cfg, java.nio.file.Path dir, String id,
+                                 String name, String value) {
+        java.util.Map<String, String> cur = options(cfg, dir, id);
+        if (value == null) {
+            cur.remove(name);
+        } else {
+            cur.put(name, value.replace(";", "；").replace("=", "＝").replace("\n", " "));
+        }
+        writeOptions(cfg, dir, id, cur);
+    }
+
+    private static void writeOptions(Config cfg, java.nio.file.Path dir, String id,
+                                     java.util.Map<String, String> opts) {
+        String k = key(dir, id);
+        List<String[]> kept = new ArrayList<>();
+        for (String[] row : rows(cfg.getString(KEY_OPTS))) {
+            if (!(row[0] + "|" + row[1]).equals(k)) kept.add(row);
+        }
+        if (!opts.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (var e : opts.entrySet()) {
+                if (sb.length() > 0) sb.append(';');
+                sb.append(e.getKey()).append('=').append(e.getValue());
+            }
+            kept.add(new String[]{dir.toAbsolutePath().normalize().toString(), id, sb.toString()});
+        }
+        cfg.set(KEY_OPTS, join(kept)).save();
+    }
 
     /** 实例的唯一键：目录 + ID（同一个 ID 在不同 .minecraft 里算不同实例） */
     public static String key(java.nio.file.Path dir, String id) {

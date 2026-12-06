@@ -476,21 +476,46 @@ public final class HomePage {
 
         GameLauncher.LaunchOptions opt = new GameLauncher.LaunchOptions();
         opt.versionId = versionId;
-        opt.javaPath = java.path();
         opt.username = account != null ? account.username : config.getString("username");
         opt.uuid = account != null ? account.uuid
                 : AccountManager.offlineUuid(opt.username);
         opt.accessToken = account != null && account.isPremium()
                 ? account.accessToken : "0";
-        opt.maxMemMb = parseIntSafe(config.getString("max_mem"), 2048);
-        opt.minMemMb = parseIntSafe(config.getString("min_mem"), 1024);
+
+        // 实例级覆盖优先，没有就用全局设置
+        var iopts = com.simplemc.launcher.core.InstanceMeta.options(config, mcDir, versionId);
+        String instMax = iopts.get("max_mem");
+        String instMin = iopts.get("min_mem");
+        opt.maxMemMb = parseIntSafe(
+                instMax != null ? instMax : config.getString("max_mem"), 2048);
+        opt.minMemMb = parseIntSafe(
+                instMin != null ? instMin : config.getString("min_mem"), 1024);
+        if (instMax != null) {
+            Log.info("内存使用实例设置: Xmx=" + opt.maxMemMb + "MB, Xms=" + opt.minMemMb + "MB");
+        }
+
+        // Java：实例指定了就覆盖全局挑选的结果
+        String instJava = iopts.get("java");
+        if (instJava != null && !instJava.isBlank()
+                && Files.isRegularFile(Path.of(instJava))) {
+            opt.javaPath = instJava;
+            Log.info("Java 使用实例设置: " + instJava);
+        } else {
+            opt.javaPath = java.path();
+        }
+
         opt.jvmArgs = config.getString("jvm_args");
         opt.gameArgs = config.getString("game_args");
-        opt.windowTitle = config.getString("window_title");
-        // 版本隔离：默认开启，设置里可关
-        String isoSetting = config.getString("isolate_versions");
+
+        String instTitle = iopts.get("window_title");
+        opt.windowTitle = (instTitle != null && !instTitle.isBlank())
+                ? instTitle : config.getString("window_title");
+
+        // 版本隔离：实例级覆盖 > 全局设置
+        String isoSetting = iopts.getOrDefault("isolate", config.getString("isolate_versions"));
         opt.isolate = !"false".equalsIgnoreCase(isoSetting);
-        Log.info("版本隔离: " + (opt.isolate ? "开启" : "关闭"));
+        Log.info("版本隔离: " + (opt.isolate ? "开启" : "关闭")
+                + (iopts.containsKey("isolate") ? "（实例设置）" : "（全局设置）"));
 
         window.setProgress("正在启动 " + versionId + " ...", 0.3, "");
         CompletableFuture.runAsync(() -> {
