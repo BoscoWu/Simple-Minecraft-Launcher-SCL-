@@ -491,11 +491,24 @@ public final class HomePage {
         });
     }
 
-    /** 给验证地址补上 otc 参数，微软登录页会自动填好设备码 */
+    /**
+     * 给验证地址补上 otc 参数，微软登录页会自动填好设备码。
+     *
+     * <p>如果服务端给的是老式 MSA 页面（{@code www.microsoft.com/link} →
+     * login.live.com/oauth20_remoteconnect.srf），统一改走
+     * {@code microsoft.com/devicelogin}：那是 Entra 应用的设备登录页，
+     * 会显示应用名称，个人账户和工作/学校账户都能用。</p>
+     */
     private static String withOtc(String uri, String code) {
-        if (uri == null || uri.isBlank()) return "https://www.microsoft.com/link";
-        String sep = uri.contains("?") ? "&" : "?";
-        return uri + sep + "otc=" + code;
+        String base = uri == null || uri.isBlank()
+                ? "https://microsoft.com/devicelogin" : uri.trim();
+        // 老页面换掉，避免出现「不是自己应用」的界面
+        if (base.contains("microsoft.com/link")
+                || base.contains("login.live.com/oauth20_remoteconnect")) {
+            base = "https://microsoft.com/devicelogin";
+        }
+        String sep = base.contains("?") ? "&" : "?";
+        return base + sep + "otc=" + code;
     }
 
     /** 复制文本到系统剪贴板（必须在 FX 线程调用） */

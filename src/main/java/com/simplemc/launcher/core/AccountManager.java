@@ -41,7 +41,8 @@ public final class AccountManager {
 
     /** 设备码登录的中间状态 */
     public record DeviceCode(String userCode, String deviceCode,
-                             String verificationUri, int expiresIn, int interval) {}
+                             String verificationUri, int expiresIn, int interval,
+                             String tenant) {}
 
     private AccountManager() {}
 
@@ -84,23 +85,53 @@ public final class AccountManager {
 
     /**
      * 第一步：申请设备码。用户需要在浏览器打开 verificationUri 并输入 userCode。
+     *
+     * <p>端点选择很关键：</p>
+     * <ul>
+     *   <li>{@code common} → 登录页是 login.microsoft.com/device，
+     *       会显示应用名，工作/学校账户和个人账户都能用。
+     *       <b>Azure（Entra）注册的应用要用这个。</b></li>
+     *   <li>{@code consumers} → 登录页会跳到 login.live.com/oauth20_remoteconnect.srf，
+     *       那是给纯 MSA 客户端 ID 用的老页面，看起来「不是自己的应用」。</li>
+     * </ul>
+     *
+     * <p>所以先试 common，不行再退 organizations，最后退 consumers。
+     * 选中的端点会记在 DeviceCode 里，轮询令牌时必须用同一个。</p>
      */
     public static DeviceCode requestDeviceCode() throws Exception {
-        HttpResponse<String> resp = postForm(
-                "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
-                java.util.Map.of(
-                        "client_id", Constants.MS_CLIENT_ID,
-                        "scope", "XboxLive.signin offline_access"));
-        if (resp.statusCode() != 200) {
-            throw new IllegalStateException("申请设备码失败: " + resp.body());
+        Exception last = null;
+        for (String tenant : new String[]{"common", "organizations", "consumers"}) {
+            try {
+                HttpResponse<String> resp = postForm(
+                        "https://login.microsoftonline.com/" + tenant
+                                + "/oauth2/v2.0/devicecode",
+                        java.util.Map.of(
+                                "client_id", Constants.MS_CLIENT_ID,
+                                "scope", Constants.MS_SCOPE));
+                JsonNode j = Http.MAPPER.readTree(resp.body());
+                if (resp.statusCode() != 200) {
+                    String err = j.path("error").asText("HTTP " + resp.statusCode());
+                    String desc = j.path("error_description").asText("");
+                    last = new IllegalStateException("申请设备码失败(" + tenant + "): "
+                            + err + (desc.isBlank() ? "" : " - " + desc));
+                    Log.warn(last.getMessage());
+                    continue;
+                }
+                Log.info("设备码端点: " + tenant + "，登录页: "
+                        + j.path("verification_uri").asText(""));
+                return new DeviceCode(
+                        j.path("user_code").asText(),
+                        j.path("device_code").asText(),
+                        j.path("verification_uri").asText(""),
+                        j.path("expires_in").asInt(900),
+                        j.path("interval").asInt(5),
+                        tenant);
+            } catch (Exception e) {
+                last = e;
+                Log.warn("申请设备码失败(" + tenant + "): " + e.getMessage());
+            }
         }
-        JsonNode j = Http.MAPPER.readTree(resp.body());
-        return new DeviceCode(
-                j.path("user_code").asText(),
-                j.path("device_code").asText(),
-                j.path("verification_uri").asText(),
-                j.path("expires_in").asInt(900),
-                j.path("interval").asInt(5));
+        throw last != null ? last : new IllegalStateException("申请设备码失败");
     }
 
     /**
@@ -139,8 +170,10 @@ public final class AccountManager {
                         + (left / 60) + " 分 " + (left % 60) + " 秒）");
             }
             Thread.sleep(dc.interval() * 1000L);
+            String tenant = dc.tenant() == null || dc.tenant().isBlank()
+                    ? "common" : dc.tenant();
             HttpResponse<String> resp = postForm(
-                    "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+                    "https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/token",
                     java.util.Map.of(
                             "client_id", Constants.MS_CLIENT_ID,
                             "grant_type", "urn:ietf:params:oauth:grant-type:device_code",
@@ -180,12 +213,12 @@ public final class AccountManager {
             throw new IllegalStateException("没有 refresh_token，需要重新登录");
         }
         HttpResponse<String> resp = postForm(
-                "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+                "https://login.microsoftonline.com/common/oauth2/v2.0/token",
                 java.util.Map.of(
                         "client_id", Constants.MS_CLIENT_ID,
                         "grant_type", "refresh_token",
                         "refresh_token", old.refreshToken,
-                        "scope", "XboxLive.signin offline_access"));
+                        "scope", Constants.MS_SCOPE));
         JsonNode j = Http.MAPPER.readTree(resp.body());
         if (resp.statusCode() != 200) {
             String err = j.path("error").asText("");
