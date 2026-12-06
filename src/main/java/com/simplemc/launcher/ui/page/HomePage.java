@@ -207,7 +207,26 @@ public final class HomePage {
         instSelect.setOnAction(e -> showInstancePicker());
         Button instSetting = new Button("实例设置");
         instSetting.getStyleClass().add("btn-primary");
-        instSetting.setOnAction(e -> window.switchTo("设置"));
+        // 打开「当前选中实例」的设置页，不是启动器全局设置
+        instSetting.setOnAction(e -> {
+            String vid = config.getString("current_version");
+            if (vid == null || vid.isBlank()) {
+                showError("还没有选择实例", "请先点「实例选择」挑一个版本，再打开实例设置。");
+                return;
+            }
+            java.nio.file.Path md = currentMcDir();
+            String base;
+            String display;
+            try {
+                base = new com.simplemc.launcher.core.InstanceManager(md)
+                        .resolveBaseVersion(vid);
+                display = new com.simplemc.launcher.core.InstanceManager(md).displayName(vid);
+            } catch (Exception ex) {
+                base = vid;
+                display = vid;
+            }
+            openInstanceSettings(md, vid, base, display);
+        });
         instBtns.getChildren().addAll(instSelect, instSetting);
         sidebar.getChildren().add(instBtns);
 
