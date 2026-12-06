@@ -111,12 +111,32 @@ public final class AccountManager {
     public static Account loginWithDeviceCode(DeviceCode dc,
                                               java.util.function.BooleanSupplier cancelled)
             throws Exception {
+        return loginWithDeviceCode(dc, cancelled, null);
+    }
+
+    /**
+     * 带状态回调的轮询登录。
+     *
+     * @param status 每有进展就回调一次（显示在界面上），可为 null
+     */
+    public static Account loginWithDeviceCode(DeviceCode dc,
+                                              java.util.function.BooleanSupplier cancelled,
+                                              java.util.function.Consumer<String> status)
+            throws Exception {
         long deadline = System.currentTimeMillis() + dc.expiresIn() * 1000L;
         String msAccessToken = null;
+        long lastReport = 0;
 
         while (System.currentTimeMillis() < deadline) {
             if (cancelled != null && cancelled.getAsBoolean()) {
                 throw new IllegalStateException("已取消登录");
+            }
+            // 每 15 秒报一次剩余时间，让界面有反馈
+            if (status != null && System.currentTimeMillis() - lastReport > 15000) {
+                lastReport = System.currentTimeMillis();
+                long left = Math.max(0, (deadline - System.currentTimeMillis()) / 1000);
+                status.accept("等待你在浏览器中完成登录…（剩余 "
+                        + (left / 60) + " 分 " + (left % 60) + " 秒）");
             }
             Thread.sleep(dc.interval() * 1000L);
             HttpResponse<String> resp = postForm(
@@ -143,9 +163,62 @@ public final class AccountManager {
             if (msAccessToken.isBlank()) {
                 throw new IllegalStateException("未获得 access_token");
             }
+            if (status != null) status.accept("已授权，正在兑换 Minecraft 令牌…");
             return completeMicrosoftLogin(msAccessToken, refresh);
         }
         throw new IllegalStateException("登录超时，请重试");
+    }
+
+    /**
+     * 用 refresh_token 续期，换回一套新的 Minecraft 令牌。
+     *
+     * <p>正版登录拿到的 access_token 只有 24 小时有效，
+     * 之后必须靠 refresh_token 续期，否则启动游戏会 401。</p>
+     */
+    public static Account refreshSession(Account old) throws Exception {
+        if (old == null || old.refreshToken == null || old.refreshToken.isBlank()) {
+            throw new IllegalStateException("没有 refresh_token，需要重新登录");
+        }
+        HttpResponse<String> resp = postForm(
+                "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+                java.util.Map.of(
+                        "client_id", Constants.MS_CLIENT_ID,
+                        "grant_type", "refresh_token",
+                        "refresh_token", old.refreshToken,
+                        "scope", "XboxLive.signin offline_access"));
+        JsonNode j = Http.MAPPER.readTree(resp.body());
+        if (resp.statusCode() != 200) {
+            String err = j.path("error").asText("");
+            throw new IllegalStateException("续期失败: "
+                    + (err.isBlank() ? ("HTTP " + resp.statusCode()) : err));
+        }
+        String msToken = j.path("access_token").asText("");
+        String newRefresh = j.path("refresh_token").asText(old.refreshToken);
+        if (msToken.isBlank()) {
+            throw new IllegalStateException("续期未返回 access_token");
+        }
+        Account fresh = completeMicrosoftLogin(msToken, newRefresh);
+        Log.info("正版会话已续期: " + fresh.username
+                + "（" + (fresh.expiresAt - System.currentTimeMillis()) / 60000 + " 分钟后过期）");
+        return fresh;
+    }
+
+    /**
+     * 校验当前令牌是否还能用（GET profile）。
+     *
+     * @return true 表示登录状态仍然有效
+     */
+    public static boolean validateSession(Account a) {
+        if (a == null || !a.isPremium()) return false;
+        try {
+            JsonNode p = getJson(
+                    "https://api.minecraftservices.com/minecraft/profile", a.accessToken);
+            String name = p.path("name").asText("");
+            return !name.isBlank();
+        } catch (Exception e) {
+            Log.warn("会话校验失败: " + e.getMessage());
+            return false;
+        }
     }
 
     /** Xbox Live → XSTS → Minecraft */

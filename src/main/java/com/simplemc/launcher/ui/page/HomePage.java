@@ -53,6 +53,10 @@ public final class HomePage {
     private final Button launchBtn = new Button("启动游戏");
 
     private AccountManager.Account account;
+    /** 正版登录会话（有令牌和 refresh_token），离线模式下为 null */
+    private AccountManager.Account premiumSession;
+    /** 定时检查登录状态的计时器 */
+    private javafx.animation.Timeline sessionTimer;
     private volatile boolean gameRunning = false;
 
     /** 当前实际在跑的那个 launcher（可能是某个额外目录的实例） */
@@ -260,6 +264,10 @@ public final class HomePage {
         refreshVersionLabel();
         versionInfo.setText("版本: " + Constants.VERSION);
         gameDirInfo.setText("游戏目录: " + Constants.MC_DIR);
+
+        // 启动时静默恢复正版登录，并开始定时刷新登录状态
+        restorePremiumSession();
+        startSessionWatcher();
     }
 
     /** 刷新账户显示 */
@@ -267,13 +275,32 @@ public final class HomePage {
         String name = config.getString("username");
         if (name == null || name.isBlank()) name = "Steve";
         String mode = config.getString("auth_mode");
-        account = AccountManager.offline(name);
-        account.kind = mode.isBlank() ? "离线" : mode;
+
+        // 有正版会话就用它，别用离线账户把令牌覆盖掉
+        // （之前每次 refreshAccount 都会重建离线账户，正版令牌直接丢失，
+        //   导致「登录成功但启动仍是离线」）
+        if (premiumSession != null && premiumSession.isPremium()) {
+            account = premiumSession;
+            name = premiumSession.username;
+            mode = "正版";
+        } else {
+            account = AccountManager.offline(name);
+            account.kind = mode.isBlank() ? "离线" : mode;
+        }
 
         if (playerNameField != null && !playerNameField.isFocused()) {
             playerNameField.setText(name);
         }
-        playerStatus.setText("正版验证".equals(mode) ? "正版验证" : "离线验证");
+        // 注意：判断「是否正版」要看真实会话，不能看 account.isPremium()。
+        // 离线账户的 accessToken 是字符串 "0"（非空），配置里 auth_mode 又是
+        // 「正版」时 isPremium() 会误判为 true，之前会在这里空指针。
+        if (premiumSession != null && premiumSession.isPremium()) {
+            long leftMin = Math.max(0,
+                    (premiumSession.expiresAt - System.currentTimeMillis()) / 60000);
+            playerStatus.setText("正版验证（" + leftMin / 60 + " 小时后需续期）");
+        } else {
+            playerStatus.setText("离线验证");
+        }
         loadAvatar(name);
     }
 
@@ -375,44 +402,206 @@ public final class HomePage {
         Log.info("已切换为离线模式");
     }
 
+    /**
+     * 正版登录（设备代码流）。
+     *
+     * <p>点一下之后全自动：申请设备码 → 复制到剪贴板 → 自动打开浏览器 →
+     * 后台轮询登录状态 → 成功后写入账户。全程不用用户手动点「确定」。</p>
+     */
     private void doPremiumLogin() {
         CompletableFuture.runAsync(() -> {
+            AccountManager.DeviceCode dc;
             try {
-                AccountManager.DeviceCode dc = AccountManager.requestDeviceCode();
-                Platform.runLater(() -> {
-                    Alert alert = new Alert(Alert.AlertType.INFORMATION);
-                    alert.setTitle("Microsoft 正版登录");
-                    alert.setHeaderText("请在浏览器中完成登录");
-                    alert.setContentText(
-                            "1. 打开网址: " + dc.verificationUri() + "\n"
-                            + "2. 输入代码: " + dc.userCode() + "\n\n"
-                            + "输入完成后点击「确定」，程序会自动检测登录状态。");
-                    alert.initOwner(window.stage());
-                    alert.showAndWait();
+                dc = AccountManager.requestDeviceCode();
+            } catch (Exception e) {
+                Platform.runLater(() -> showError("获取设备码失败", e.getMessage()));
+                return;
+            }
 
-                    CompletableFuture.runAsync(() -> {
-                        try {
-                            AccountManager.Account acc =
-                                    AccountManager.loginWithDeviceCode(dc, () -> false);
-                            Platform.runLater(() -> {
-                                account = acc;
-                                config.set("username", acc.username)
-                                        .set("auth_mode", "正版").save();
-                                refreshAccount();
-                                Alert ok = new Alert(Alert.AlertType.INFORMATION);
-                                ok.setTitle("登录成功");
-                                ok.setHeaderText(null);
-                                ok.setContentText("欢迎, " + acc.username);
-                                ok.initOwner(window.stage());
-                                ok.showAndWait();
-                            });
-                        } catch (Exception ex) {
-                            showError("登录失败", ex.getMessage());
-                        }
+            // 1. 复制设备码到剪贴板（浏览器登录页可粘贴）
+            copyToClipboard(dc.userCode());
+
+            // 2. 自动打开浏览器，带上 otc 参数自动填码
+            String url = withOtc(dc.verificationUri(), dc.userCode());
+            openBrowser(url);
+
+            // 3. 非阻塞进度窗口 + 后台轮询
+            boolean[] cancelled = {false};
+            Platform.runLater(() -> {
+                javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
+                dlg.setTitle("Microsoft 正版登录");
+                dlg.initOwner(window.stage());
+                dlg.getDialogPane().getButtonTypes().setAll(
+                        javafx.scene.control.ButtonType.CANCEL);
+
+                Label codeLbl = new Label(dc.userCode());
+                codeLbl.setStyle("-fx-font-size: 26px; -fx-font-weight: bold;"
+                        + "-fx-text-fill: " + Theme.PRIMARY + ";");
+                Label tip = new Label("已复制设备码到剪贴板，并已打开浏览器登录页。");
+                tip.setStyle("-fx-font-size: 12.5px; -fx-text-fill: " + Theme.TEXT + ";");
+                Label status = new Label("等待你在浏览器中完成登录…");
+                status.setStyle("-fx-font-size: 12px; -fx-text-fill: "
+                        + Theme.TEXT_MUTED + ";");
+                status.setWrapText(true);
+
+                Button reOpen = new Button("重新打开浏览器");
+                reOpen.getStyleClass().add("btn-default");
+                reOpen.setOnAction(e -> openBrowser(url));
+                Button copy = new Button("复制设备码");
+                copy.getStyleClass().add("btn-default");
+                copy.setOnAction(e -> copyToClipboard(dc.userCode()));
+                HBox acts = new HBox(8, reOpen, copy);
+
+                VBox box = new VBox(10, tip, codeLbl, acts, status);
+                box.setPadding(new Insets(10, 4, 4, 4));
+                dlg.getDialogPane().setContent(box);
+                dlg.getDialogPane().setPrefWidth(420);
+
+                dlg.setOnHidden(e -> cancelled[0] = true);
+                dlg.show();
+
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        AccountManager.Account acc = AccountManager.loginWithDeviceCode(
+                                dc, () -> cancelled[0],
+                                msg -> Platform.runLater(() -> status.setText(msg)));
+                        Platform.runLater(() -> {
+                            premiumSession = acc;
+                            config.set("username", acc.username)
+                                    .set("auth_mode", "正版")
+                                    .set("ms_refresh_token", acc.refreshToken)
+                                    .set("ms_expires_at", String.valueOf(acc.expiresAt))
+                                    .save();
+                            refreshAccount();
+                            dlg.setOnHidden(null);
+                            dlg.close();
+                            Log.info("正版登录成功: " + acc.username);
+                        });
+                    } catch (Exception ex) {
+                        Platform.runLater(() -> {
+                            dlg.setOnHidden(null);
+                            dlg.close();
+                            if (!cancelled[0]) {
+                                showError("登录失败", ex.getMessage());
+                            }
+                        });
+                    }
+                });
+            });
+        });
+    }
+
+    /** 给验证地址补上 otc 参数，微软登录页会自动填好设备码 */
+    private static String withOtc(String uri, String code) {
+        if (uri == null || uri.isBlank()) return "https://www.microsoft.com/link";
+        String sep = uri.contains("?") ? "&" : "?";
+        return uri + sep + "otc=" + code;
+    }
+
+    /** 复制文本到系统剪贴板（必须在 FX 线程调用） */
+    private static void copyToClipboard(String text) {
+        try {
+            javafx.scene.input.ClipboardContent c = new javafx.scene.input.ClipboardContent();
+            c.putString(text);
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(c);
+        } catch (Exception e) {
+            Log.warn("复制到剪贴板失败: " + e.getMessage());
+        }
+    }
+
+    /** 用系统默认浏览器打开网址 */
+    private static void openBrowser(String url) {
+        try {
+            if (java.awt.Desktop.isDesktopSupported()) {
+                java.awt.Desktop.getDesktop().browse(java.net.URI.create(url));
+                return;
+            }
+        } catch (Exception e) {
+            Log.warn("Desktop 打开浏览器失败，尝试备用方式: " + e.getMessage());
+        }
+        try {
+            String os = System.getProperty("os.name", "").toLowerCase();
+            ProcessBuilder pb;
+            if (os.contains("win")) {
+                pb = new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url);
+            } else if (os.contains("mac")) {
+                pb = new ProcessBuilder("open", url);
+            } else {
+                pb = new ProcessBuilder("xdg-open", url);
+            }
+            pb.redirectErrorStream(true);
+            pb.start();
+        } catch (Exception e) {
+            Log.warn("打开浏览器失败: " + e.getMessage());
+        }
+    }
+
+    /** 后台定时刷新正版登录状态：快过期就续期，失效就标记为需要重新登录 */
+    private void startSessionWatcher() {
+        if (sessionTimer != null) return;
+        javafx.animation.Timeline t = new javafx.animation.Timeline(
+                new javafx.animation.KeyFrame(javafx.util.Duration.seconds(60),
+                        e -> checkSession()));
+        t.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        t.play();
+        sessionTimer = t;
+    }
+
+    private void checkSession() {
+        if (premiumSession == null || !premiumSession.isPremium()) return;
+        long leftMs = premiumSession.expiresAt - System.currentTimeMillis();
+        boolean needRefresh = leftMs < 10 * 60 * 1000L;   // 剩不到 10 分钟就续期
+        CompletableFuture.runAsync(() -> {
+            try {
+                if (needRefresh) {
+                    AccountManager.Account fresh = AccountManager.refreshSession(premiumSession);
+                    Platform.runLater(() -> {
+                        premiumSession = fresh;
+                        config.set("ms_refresh_token", fresh.refreshToken)
+                                .set("ms_expires_at", String.valueOf(fresh.expiresAt))
+                                .save();
+                        refreshAccount();
                     });
+                } else if (!AccountManager.validateSession(premiumSession)) {
+                    Platform.runLater(() -> {
+                        Log.warn("正版会话已失效，需要重新登录");
+                        premiumSession = null;
+                        config.set("auth_mode", "离线").set("ms_refresh_token", "").save();
+                        refreshAccount();
+                    });
+                }
+            } catch (Exception ex) {
+                Log.warn("会话检查失败: " + ex.getMessage());
+            }
+        });
+    }
+
+    /** 启动时用保存的 refresh_token 静默恢复正版登录 */
+    private void restorePremiumSession() {
+        String rt = config.getString("ms_refresh_token");
+        if (rt == null || rt.isBlank()) return;
+        if (!"正版".equals(config.getString("auth_mode"))) return;
+        AccountManager.Account seed = new AccountManager.Account();
+        seed.refreshToken = rt;
+        seed.kind = "正版";
+        CompletableFuture.runAsync(() -> {
+            try {
+                AccountManager.Account fresh = AccountManager.refreshSession(seed);
+                Platform.runLater(() -> {
+                    premiumSession = fresh;
+                    config.set("ms_refresh_token", fresh.refreshToken)
+                            .set("ms_expires_at", String.valueOf(fresh.expiresAt))
+                            .save();
+                    refreshAccount();
+                    Log.info("已自动恢复正版登录: " + fresh.username);
                 });
             } catch (Exception e) {
-                showError("获取设备码失败", e.getMessage());
+                Log.warn("自动恢复正版登录失败: " + e.getMessage());
+                Platform.runLater(() -> {
+                    premiumSession = null;
+                    config.set("auth_mode", "离线").set("ms_refresh_token", "").save();
+                    refreshAccount();
+                });
             }
         });
     }

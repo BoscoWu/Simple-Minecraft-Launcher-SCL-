@@ -138,14 +138,12 @@ public final class SettingsPage {
         }
         launchBox.getChildren().add(labeledField("窗口大小", windowSizeCombo));
 
-        // 正版验证方式
+        // 正版验证方式：只保留设备代码流
+        // （浏览器跳转流程已删除，旧配置里残留的值会被自动纠正）
         authModeCombo = new ComboBox<>();
         authModeCombo.setMaxWidth(Double.MAX_VALUE);
-        authModeCombo.getItems().addAll("设备代码流", "浏览器跳转");
-        authModeCombo.setValue(config.getString("auth_flow"));
-        if (authModeCombo.getValue() == null || authModeCombo.getValue().isBlank()) {
-            authModeCombo.setValue("设备代码流");
-        }
+        authModeCombo.getItems().add("设备代码流");
+        authModeCombo.setValue("设备代码流");
         launchBox.getChildren().add(labeledField("正版验证方式", authModeCombo));
 
         // IP 协议偏好
