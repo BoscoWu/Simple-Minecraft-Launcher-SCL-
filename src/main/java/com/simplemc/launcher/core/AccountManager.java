@@ -145,6 +145,26 @@ public final class AccountManager {
     }
 
     /**
+     * 建 HTTP 客户端。
+     *
+     * <p>库默认是「连接 5 秒 / 读 30 秒 / 不重试」，国内网络下很容易
+     * 在 Xbox Live 或 Minecraft 服务那一步被读超时打断，表现成
+     * 「登录超时」。这里把超时放宽并加两次重试。</p>
+     */
+    private static HttpClient httpClient() {
+        HttpClient c = MinecraftAuth.createHttpClient(
+                "SimpleMCLauncher/" + Constants.VERSION);
+        c.setConnectTimeout(15_000);
+        c.setReadTimeout(90_000);
+        try {
+            c.setRetryConfig(new net.lenni0451.commons.httpclient.retry.RetryConfig(2, 2));
+        } catch (Throwable ignored) {
+            // 老版本没有这个 API 时忽略，不影响主流程
+        }
+        return c;
+    }
+
+    /**
      * 设备代码登录。
      *
      * <p>本方法会阻塞到用户完成登录、超时或线程被中断。</p>
@@ -152,7 +172,7 @@ public final class AccountManager {
      * @param onCode 拿到设备码后回调（在调用线程执行，界面更新请自行切到 FX 线程）
      */
     public static Session login(Consumer<DeviceLogin> onCode) throws Exception {
-        HttpClient http = MinecraftAuth.createHttpClient();
+        HttpClient http = httpClient();
         MsaApplicationConfig cfg = appConfig();
 
         JavaAuthManager auth = JavaAuthManager.create(http)

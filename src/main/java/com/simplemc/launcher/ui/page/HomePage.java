@@ -428,6 +428,10 @@ public final class HomePage {
                 session = AccountManager.login(code -> Platform.runLater(
                         () -> showDeviceLoginDialog(code)));
             } catch (Exception e) {
+                // 完整堆栈写日志，界面只显示可读原因
+                Log.error("正版登录失败", e);
+                Log.warn("失败原因链: " + rootCause(e));
+                closeLoginDialogQuietly();
                 Platform.runLater(() -> showError("正版登录失败", friendlyAuthError(e)));
                 return;
             }
@@ -496,6 +500,18 @@ public final class HomePage {
         Log.info("正版登录成功: " + acc.username);
     }
 
+    /** 关闭登录窗口但不触发取消回调（登录已经结束时用） */
+    private void closeLoginDialogQuietly() {
+        Platform.runLater(() -> {
+            if (loginDialog != null) {
+                loginDialog.setOnHidden(null);
+                loginDialog.close();
+                loginDialog = null;
+            }
+            loginStatusLabel = null;
+        });
+    }
+
     private void closeLoginDialog() {
         if (loginDialog != null) {
             loginDialog.setOnHidden(null);
@@ -505,29 +521,81 @@ public final class HomePage {
         loginStatusLabel = null;
     }
 
-    /** 把库抛出的异常翻译成用户看得懂的话 */
+    /**
+     * 把库抛出的异常翻译成用户看得懂的话。
+     *
+     * <p>关键是<b>不要吞掉原始信息</b>：之前一律显示「登录超时」，
+     * 实际可能是 Xbox Live 4xx、网络读超时、或者没买游戏。
+     * 现在按异常类型分开说，并且始终附上原始错误。</p>
+     */
     private static String friendlyAuthError(Throwable e) {
-        String msg = e == null ? "" : String.valueOf(e.getMessage());
-        if (msg.isBlank() && e != null) msg = e.getClass().getSimpleName();
-        if (msg.contains("TimeoutException") || msg.contains("timed out")) {
-            return "登录超时，请重新点击「正版登录」。";
+        if (e == null) return "未知错误";
+        String raw = e.getMessage() == null ? "" : e.getMessage();
+        if (raw.isBlank()) raw = e.getClass().getSimpleName();
+        String name = e.getClass().getName();
+
+        // 1. 设备码等待超时（用户在浏览器里没完成授权）
+        if (e instanceof java.util.concurrent.TimeoutException) {
+            return "等待授权超时。请重新点「正版登录」，"
+                    + "并在浏览器页面里完成登录（设备码有效期 15 分钟）。";
         }
-        if (msg.toLowerCase().contains("first party")) {
-            return "微软拒绝了这个应用的登录页。请确认使用的是"
-                    + "「Azure 应用」客户端 ID（以 GUID 形式），"
-                    + "而不是微软账户开发者中心注册的 MSA ID。\n\n原始错误：" + msg;
+
+        // 2. Xbox Live 拒绝
+        if (name.contains("XblRequestException")) {
+            String hint = "";
+            if (raw.contains("2148916233")) {
+                hint = "\n\n该微软账户还没有 Xbox 档案，"
+                        + "请先到 xbox.com 登录一次创建档案。";
+            } else if (raw.contains("2148916238")) {
+                hint = "\n\n这是未成年账户，需要家长在微软家庭组里同意。";
+            } else if (raw.contains("2148916227")) {
+                hint = "\n\n该账户已被 Xbox Live 封禁。";
+            }
+            return "Xbox Live 认证被拒绝。" + hint + "\n\n原始错误：" + raw;
         }
-        if (msg.contains("AADSTS70011") || msg.contains("invalid_scope")) {
-            return "这个 Azure 应用没有获得 XboxLive.signin 权限。\n\n"
-                    + "到 Azure 门户 → 应用注册 → 客户端 ID 为\n   "
-                    + Constants.MS_CLIENT_ID + " 的应用\n"
-                    + "→「身份验证」→ 支持账户类型改为"
-                    + "「任何组织目录中的账户和个人 Microsoft 账户」，保存后重试。\n\n"
-                    + "原始错误：" + msg;
+
+        // 3. Minecraft 服务拒绝
+        if (name.contains("MinecraftServicesRequestException")) {
+            String low = raw.toLowerCase();
+            if (low.contains("404") || low.contains("not found")
+                    || low.contains("does not own")) {
+                return "这个微软账户没有购买 Minecraft Java 版，"
+                        + "所以拿不到游戏档案。\n\n原始错误：" + raw;
+            }
+            return "Minecraft 服务拒绝了请求。\n\n原始错误：" + raw;
         }
-        return msg;
+
+        // 4. 微软账户（MSA）阶段
+        if (name.contains("MsaRequestException")) {
+            return "微软账户认证失败。\n\n原始错误：" + raw;
+        }
+
+        // 5. 网络超时
+        String low = raw.toLowerCase();
+        if (low.contains("timed out") || low.contains("timeout")
+                || name.contains("Timeout")) {
+            return "网络请求超时（可能是访问 Xbox Live / Minecraft 服务较慢）。\n"
+                    + "请稍后重试；如果一直失败，"
+                    + "在「设置 → 代理设置」里填上代理再试。\n\n原始错误：" + raw;
+        }
+
+        return raw;
     }
 
+    /** 取最内层异常的可读信息，方便定位到底卡在哪一步 */
+    private static String rootCause(Throwable e) {
+        Throwable t = e;
+        StringBuilder sb = new StringBuilder();
+        int depth = 0;
+        while (t != null && depth++ < 6) {
+            sb.append(t.getClass().getSimpleName());
+            String m = t.getMessage();
+            if (m != null && !m.isBlank()) sb.append(": ").append(m);
+            sb.append("  <-  ");
+            t = t.getCause();
+        }
+        return sb.toString();
+    }
     /** 复制文本到系统剪贴板（必须在 FX 线程调用） */
     private static void copyToClipboard(String text) {
         try {
