@@ -53,10 +53,15 @@ public final class HomePage {
     private final Button launchBtn = new Button("启动游戏");
 
     private AccountManager.Account account;
-    /** 正版登录会话（有令牌和 refresh_token），离线模式下为 null */
-    private AccountManager.Account premiumSession;
+    /** 正版登录会话（MinecraftAuth 的 JavaAuthManager），离线时 null */
+    private AccountManager.Session premiumSession;
     /** 定时检查登录状态的计时器 */
     private javafx.animation.Timeline sessionTimer;
+    /** 会话检查是否正在跑，避免重复 */
+    private boolean sessionCheckRunning;
+    /** 当前的设备码登录窗口 */
+    private javafx.scene.control.Dialog<Void> loginDialog;
+    private Label loginStatusLabel;
     private volatile boolean gameRunning = false;
 
     /** 当前实际在跑的那个 launcher（可能是某个额外目录的实例） */
@@ -277,12 +282,15 @@ public final class HomePage {
         String mode = config.getString("auth_mode");
 
         // 有正版会话就用它，别用离线账户把令牌覆盖掉
-        // （之前每次 refreshAccount 都会重建离线账户，正版令牌直接丢失，
-        //   导致「登录成功但启动仍是离线」）
-        if (premiumSession != null && premiumSession.isPremium()) {
-            account = premiumSession;
-            name = premiumSession.username;
-            mode = "正版";
+        if (premiumSession != null) {
+            try {
+                AccountManager.Account acc = AccountManager.toAccount(premiumSession);
+                account = acc;
+                name = acc.username;
+            } catch (Exception e) {
+                Log.warn("读取正版账户失败: " + e.getMessage());
+                account = AccountManager.offline(name);
+            }
         } else {
             account = AccountManager.offline(name);
             account.kind = mode.isBlank() ? "离线" : mode;
@@ -291,13 +299,11 @@ public final class HomePage {
         if (playerNameField != null && !playerNameField.isFocused()) {
             playerNameField.setText(name);
         }
-        // 注意：判断「是否正版」要看真实会话，不能看 account.isPremium()。
-        // 离线账户的 accessToken 是字符串 "0"（非空），配置里 auth_mode 又是
-        // 「正版」时 isPremium() 会误判为 true，之前会在这里空指针。
-        if (premiumSession != null && premiumSession.isPremium()) {
-            long leftMin = Math.max(0,
-                    (premiumSession.expiresAt - System.currentTimeMillis()) / 60000);
-            playerStatus.setText("正版验证（" + leftMin / 60 + " 小时后需续期）");
+        // 判断「是否正版」必须看真实会话：离线账户 token 是字符串 "0"（非空），
+        // 配置里 auth_mode 又是「正版」时 isPremium() 会误判
+        if (premiumSession != null) {
+            long leftMin = Math.max(1, AccountManager.remainingMs(premiumSession) / 60000);
+            playerStatus.setText("正版验证（约 " + (leftMin / 60 + 1) + " 小时后自动续期）");
         } else {
             playerStatus.setText("离线验证");
         }
@@ -403,149 +409,123 @@ public final class HomePage {
     }
 
     /**
-     * 正版登录（设备代码流）。
+
+    /**
+     * 正版登录。
      *
-     * <p>点一下之后全自动：申请设备码 → 复制到剪贴板 → 自动打开浏览器 →
-     * 后台轮询登录状态 → 成功后写入账户。全程只登录一次。</p>
+     * <p>整条链路交给 MinecraftAuth 库：设备代码 → MSA 令牌 →
+     * Xbox Live → XSTS → Minecraft 令牌。库内部用
+     * {@code MsaEnvironment.MICROSOFT_ONLINE_CONSUMERS}，
+     * 这是 Azure 注册的客户端 ID 唯一能走通的端点。</p>
      *
-     * <p>固定使用 common 端点（Entra 设备登录页，会显示应用名）。
-     * Azure 门户注册的客户端 ID 不能用 login.live.com 那条路：
-     * 会报「The application is a first party application, the user does not
-     * have consent, and users are not permitted to consent to first party
-     * applications」。</p>
-     *
-     * <p>common 端点要求该应用配置了 Xbox Live → XboxLive.signin 权限，
-     * 否则令牌签发会报 AADSTS70011（这是 Azure 侧配置，代码无法绕过）。</p>
+     * <p>点一下之后全自动：拿到设备码就复制到剪贴板 + 打开浏览器，
+     * 用户在浏览器里登录完，库自己轮询到结果。</p>
      */
     private void doPremiumLogin() {
-        // 走 /consumers（Entra 的消费者租户）：
-        //   · 不需要在 Azure 里预先声明 XboxLive.signin 权限
-        //   · 但登录页必须用 Entra 的 consumers 设备页，
-        //     不能用服务端给的老式 www.microsoft.com/link
-        //     （那会跳到 login.live.com，直接拒绝 Azure 注册的应用）
-        String tenant = "consumers";
         CompletableFuture.runAsync(() -> {
-            AccountManager.DeviceCode dc;
+            AccountManager.Session session;
             try {
-                dc = AccountManager.requestDeviceCode(tenant);
+                session = AccountManager.login(code -> Platform.runLater(
+                        () -> showDeviceLoginDialog(code)));
             } catch (Exception e) {
-                Platform.runLater(() -> showError("获取设备码失败", e.getMessage()));
+                Platform.runLater(() -> showError("正版登录失败", friendlyAuthError(e)));
                 return;
             }
-            Platform.runLater(() -> showDeviceLoginDialog(dc));
+            Platform.runLater(() -> onLoginSuccess(session));
         });
     }
 
-    /** 建设备码登录窗口，并在后台轮询 */
-    private void showDeviceLoginDialog(AccountManager.DeviceCode first) {
-        boolean[] cancelled = {false};
-        // 当前正在用的设备码（降级后会换新的）
-        AccountManager.DeviceCode[] cur = {first};
-
+    /** 设备码窗口：显示码、复制、开浏览器；库在后台轮询 */
+    private void showDeviceLoginDialog(AccountManager.DeviceLogin code) {
         javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
         dlg.setTitle("Microsoft 正版登录");
         dlg.initOwner(window.stage());
         dlg.getDialogPane().getButtonTypes().setAll(javafx.scene.control.ButtonType.CANCEL);
 
-        Label codeLbl = new Label(first.userCode());
-        codeLbl.setStyle("-fx-font-size: 26px; -fx-font-weight: bold;"
-                + "-fx-text-fill: " + Theme.PRIMARY + ";");
-        Label tip = new Label("设备码已复制到剪贴板，已自动打开浏览器登录页。");
+        Label tip = new Label("设备码已复制到剪贴板，已自动打开浏览器登录页。"
+                + "在页面上登录你的 Microsoft 账户即可，这个窗口会自己关闭。");
         tip.setStyle("-fx-font-size: 12.5px; -fx-text-fill: " + Theme.TEXT + ";");
         tip.setWrapText(true);
+
+        Label codeLbl = new Label(code.userCode);
+        codeLbl.setStyle("-fx-font-size: 26px; -fx-font-weight: bold;"
+                + "-fx-text-fill: " + Theme.PRIMARY + ";");
+
         Label status = new Label("等待你在浏览器中完成登录…");
         status.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         status.setWrapText(true);
 
         Button reOpen = new Button("重新打开浏览器");
         reOpen.getStyleClass().add("btn-default");
-        reOpen.setOnAction(e -> openBrowser(withOtc(
-                first.verificationUri(), first.userCode(), first.tenant())));
+        reOpen.setOnAction(e -> openBrowser(code.verificationUri));
         Button copy = new Button("复制设备码");
         copy.getStyleClass().add("btn-default");
-        copy.setOnAction(e -> copyToClipboard(first.userCode()));
+        copy.setOnAction(e -> copyToClipboard(code.userCode));
         HBox acts = new HBox(8, reOpen, copy);
 
         VBox box = new VBox(10, tip, codeLbl, acts, status);
         box.setPadding(new Insets(10, 4, 4, 4));
         dlg.getDialogPane().setContent(box);
-        dlg.getDialogPane().setPrefWidth(430);
+        dlg.getDialogPane().setPrefWidth(440);
 
-        dlg.setOnHidden(e -> cancelled[0] = true);
-
-        // 第一次：复制 + 开浏览器（这里是 FX 线程，剪贴板才允许操作）
-        copyToClipboard(first.userCode());
-        openBrowser(withOtc(first.verificationUri(), first.userCode(), first.tenant()));
+        // 这里是 FX 线程，剪贴板才允许操作
+        copyToClipboard(code.userCode);
+        openBrowser(code.verificationUri);
         dlg.show();
 
-        CompletableFuture.runAsync(() -> {
-            try {
-                AccountManager.Account acc = AccountManager.loginWithDeviceCode(
-                        first, () -> cancelled[0],
-                        msg -> Platform.runLater(() -> status.setText(msg)));
-                Platform.runLater(() -> {
-                    premiumSession = acc;
-                    config.set("username", acc.username)
-                            .set("auth_mode", "正版")
-                            .set("ms_refresh_token", acc.refreshToken)
-                            .set("ms_expires_at", String.valueOf(acc.expiresAt))
-                            .save();
-                    refreshAccount();
-                    dlg.setOnHidden(null);
-                    dlg.close();
-                    Log.info("正版登录成功: " + acc.username);
-                });
-            } catch (Exception ex) {
-                Platform.runLater(() -> {
-                    dlg.setOnHidden(null);
-                    dlg.close();
-                    if (cancelled[0]) return;
-                    String msg = String.valueOf(ex.getMessage());
-                    if (AccountManager.isScopeProblem(ex)) {
-                        msg = "登录被微软拒绝：这个应用没有获得 XboxLive.signin 权限。\n\n"
-                                + "常见原因是 Azure 应用是「仅此组织目录中的账户」。\n"
-                                + "请到 Azure 门户 → 应用注册 → 选中客户端 ID 为\n   "
-                                + Constants.MS_CLIENT_ID + " 的应用\n"
-                                + "→ 「身份验证」→ 把「支持的账户类型」改为\n"
-                                + "   「任何组织目录中的账户和个人 Microsoft 账户」并保存，\n"
-                                + "然后重新登录。\n\n"
-                                + "原始错误：" + msg;
-                    }
-                    showError("登录失败", msg);
-                });
-            }
-        });
+        loginDialog = dlg;
+        loginStatusLabel = status;
     }
 
-    /**
-     * 给验证地址补上 otc 参数，微软登录页会自动填好设备码。
-     *
-     * <p>页面必须和签发设备码的端点配套，否则会提示「代码无效」：</p>
-     * <ul>
-     *   <li>{@code consumers}：服务端给的是 {@code www.microsoft.com/link}，
-     *       会跳到 login.live.com —— 那是给纯 MSA 应用用的，
-     *       Azure 注册的应用会被「第一方应用不允许用户同意」拒绝。
-     *       所以统一改写成 Entra 的消费者设备页
-     *       {@code login.microsoftonline.com/consumers/oauth2/deviceauth}。</li>
-     *   <li>{@code common / organizations}：用 Entra 页面；
-     *       老式地址改写成 {@code microsoft.com/devicelogin}。</li>
-     * </ul>
-     */
-    private static String withOtc(String uri, String code, String tenant) {
-        String base;
-        if ("consumers".equals(tenant)) {
-            // 关键：不要把 Azure 应用丢给 login.live.com
-            base = "https://login.microsoftonline.com/consumers/oauth2/deviceauth";
-        } else {
-            base = uri == null ? "" : uri.trim();
-            if (base.isBlank()
-                    || base.contains("microsoft.com/link")
-                    || base.contains("login.live.com/oauth20_remoteconnect")) {
-                base = "https://microsoft.com/devicelogin";
-            }
+    /** 登录成功后的统一处理 */
+    private void onLoginSuccess(AccountManager.Session session) {
+        premiumSession = session;
+        AccountManager.saveSession(session);
+        AccountManager.Account acc;
+        try {
+            acc = AccountManager.toAccount(session);
+        } catch (Exception e) {
+            showError("登录成功但读取账户信息失败", e.getMessage());
+            return;
         }
-        String sep = base.contains("?") ? "&" : "?";
-        return base + sep + "otc=" + code;
+        config.set("username", acc.username)
+                .set("auth_mode", "正版")
+                .save();
+        closeLoginDialog();
+        refreshAccount();
+        Log.info("正版登录成功: " + acc.username);
+    }
+
+    private void closeLoginDialog() {
+        if (loginDialog != null) {
+            loginDialog.setOnHidden(null);
+            loginDialog.close();
+            loginDialog = null;
+        }
+        loginStatusLabel = null;
+    }
+
+    /** 把库抛出的异常翻译成用户看得懂的话 */
+    private static String friendlyAuthError(Throwable e) {
+        String msg = e == null ? "" : String.valueOf(e.getMessage());
+        if (msg.isBlank() && e != null) msg = e.getClass().getSimpleName();
+        if (msg.contains("TimeoutException") || msg.contains("timed out")) {
+            return "登录超时，请重新点击「正版登录」。";
+        }
+        if (msg.toLowerCase().contains("first party")) {
+            return "微软拒绝了这个应用的登录页。请确认使用的是"
+                    + "「Azure 应用」客户端 ID（以 GUID 形式），"
+                    + "而不是微软账户开发者中心注册的 MSA ID。\n\n原始错误：" + msg;
+        }
+        if (msg.contains("AADSTS70011") || msg.contains("invalid_scope")) {
+            return "这个 Azure 应用没有获得 XboxLive.signin 权限。\n\n"
+                    + "到 Azure 门户 → 应用注册 → 客户端 ID 为\n   "
+                    + Constants.MS_CLIENT_ID + " 的应用\n"
+                    + "→「身份验证」→ 支持账户类型改为"
+                    + "「任何组织目录中的账户和个人 Microsoft 账户」，保存后重试。\n\n"
+                    + "原始错误：" + msg;
+        }
+        return msg;
     }
 
     /** 复制文本到系统剪贴板（必须在 FX 线程调用） */
@@ -586,7 +566,7 @@ public final class HomePage {
         }
     }
 
-    /** 后台定时刷新正版登录状态：快过期就续期，失效就标记为需要重新登录 */
+    /** 后台定时刷新正版登录状态：库会自动用 refresh_token 续期，失效则回落离线 */
     private void startSessionWatcher() {
         if (sessionTimer != null) return;
         javafx.animation.Timeline t = new javafx.animation.Timeline(
@@ -598,63 +578,59 @@ public final class HomePage {
     }
 
     private void checkSession() {
-        if (premiumSession == null || !premiumSession.isPremium()) return;
-        long leftMs = premiumSession.expiresAt - System.currentTimeMillis();
-        boolean needRefresh = leftMs < 10 * 60 * 1000L;   // 剩不到 10 分钟就续期
+        if (premiumSession == null) return;
+        if (sessionCheckRunning) return;
+        sessionCheckRunning = true;
         CompletableFuture.runAsync(() -> {
             try {
-                if (needRefresh) {
-                    AccountManager.Account fresh = AccountManager.refreshSession(premiumSession);
-                    Platform.runLater(() -> {
-                        premiumSession = fresh;
-                        config.set("ms_refresh_token", fresh.refreshToken)
-                                .set("ms_expires_at", String.valueOf(fresh.expiresAt))
-                                .save();
-                        refreshAccount();
-                    });
-                } else if (!AccountManager.validateSession(premiumSession)) {
-                    Platform.runLater(() -> {
-                        Log.warn("正版会话已失效，需要重新登录");
-                        premiumSession = null;
-                        config.set("auth_mode", "离线").set("ms_refresh_token", "").save();
-                        refreshAccount();
-                    });
-                }
+                // 库内部判断过期，必要时自动续期
+                AccountManager.Account acc = AccountManager.toAccount(premiumSession);
+                AccountManager.saveSession(premiumSession);
+                Platform.runLater(() -> {
+                    account = acc;
+                    config.set("username", acc.username).save();
+                    refreshAccount();
+                });
             } catch (Exception ex) {
-                Log.warn("会话检查失败: " + ex.getMessage());
+                Log.warn("会话已失效: " + ex.getMessage());
+                Platform.runLater(() -> {
+                    premiumSession = null;
+                    AccountManager.clearSession();
+                    config.set("auth_mode", "离线").save();
+                    refreshAccount();
+                });
+            } finally {
+                sessionCheckRunning = false;
             }
         });
     }
 
-    /** 启动时用保存的 refresh_token 静默恢复正版登录 */
+    /** 启动时恢复上次保存的登录会话 */
     private void restorePremiumSession() {
-        String rt = config.getString("ms_refresh_token");
-        if (rt == null || rt.isBlank()) return;
         if (!"正版".equals(config.getString("auth_mode"))) return;
-        AccountManager.Account seed = new AccountManager.Account();
-        seed.refreshToken = rt;
-        seed.kind = "正版";
         CompletableFuture.runAsync(() -> {
+            AccountManager.Session loaded = AccountManager.loadSession();
+            if (loaded == null) return;
             try {
-                AccountManager.Account fresh = AccountManager.refreshSession(seed);
+                AccountManager.Account acc = AccountManager.toAccount(loaded);
                 Platform.runLater(() -> {
-                    premiumSession = fresh;
-                    config.set("ms_refresh_token", fresh.refreshToken)
-                            .set("ms_expires_at", String.valueOf(fresh.expiresAt))
-                            .save();
-                    refreshAccount();
-                    Log.info("已自动恢复正版登录: " + fresh.username);
+                    premiumSession = loaded;
+                    account = acc;
+                    Platform.runLater(this::refreshAccount);
+                    Log.info("已恢复正版登录: " + acc.username);
                 });
             } catch (Exception e) {
-                Log.warn("自动恢复正版登录失败: " + e.getMessage());
+                Log.warn("恢复正版登录失败: " + e.getMessage());
+                AccountManager.clearSession();
                 Platform.runLater(() -> {
                     premiumSession = null;
-                    config.set("auth_mode", "离线").set("ms_refresh_token", "").save();
+                    config.set("auth_mode", "离线").save();
                     refreshAccount();
                 });
             }
         });
     }
+
 
     // ---------------- 启动游戏 ----------------
 

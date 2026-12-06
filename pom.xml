@@ -7,7 +7,7 @@
 
     <groupId>com.simplemc</groupId>
     <artifactId>simplemc-launcher</artifactId>
-    <version>5.3.25</version>
+    <version>5.3.26</version>
     <packaging>jar</packaging>
 
     <name>Simple MC Launcher</name>
@@ -44,6 +44,13 @@
             - com.fasterxml.jackson.databind.*  轻量 JSON（省约 1.9MB）
             - WebP 图标改用 JavaFX 自身解码 + 占位回退（省约 1.0MB）
         -->
+
+        <!-- Minecraft 正版登录（设备代码 → MSA → Xbox Live → XSTS → Minecraft） -->
+        <dependency>
+            <groupId>net.raphimc</groupId>
+            <artifactId>MinecraftAuth</artifactId>
+            <version>5.0.2</version>
+        </dependency>
 
         <!-- 测试 -->
         <dependency>
