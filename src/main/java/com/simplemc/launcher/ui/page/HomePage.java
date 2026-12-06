@@ -418,9 +418,12 @@ public final class HomePage {
      * 否则令牌签发会报 AADSTS70011（这是 Azure 侧配置，代码无法绕过）。</p>
      */
     private void doPremiumLogin() {
-        // 固定走 common：Azure 门户注册的客户端 ID 只有这条路可用，
-        // login.live.com 会以「第一方应用不允许用户同意」拒绝。
-        String tenant = "common";
+        // 走 /consumers（Entra 的消费者租户）：
+        //   · 不需要在 Azure 里预先声明 XboxLive.signin 权限
+        //   · 但登录页必须用 Entra 的 consumers 设备页，
+        //     不能用服务端给的老式 www.microsoft.com/link
+        //     （那会跳到 login.live.com，直接拒绝 Azure 注册的应用）
+        String tenant = "consumers";
         CompletableFuture.runAsync(() -> {
             AccountManager.DeviceCode dc;
             try {
@@ -499,16 +502,13 @@ public final class HomePage {
                     if (cancelled[0]) return;
                     String msg = String.valueOf(ex.getMessage());
                     if (AccountManager.isScopeProblem(ex)) {
-                        msg = "这个 Azure 应用没有配置 Xbox Live 权限，所以令牌签发被拒绝。\n\n"
-                                + "修复步骤（只需要做一次）：\n"
-                                + "1. 打开 portal.azure.com → 应用注册 → "
-                                + "选中客户端 ID 为\n   " + Constants.MS_CLIENT_ID
-                                + " 的应用\n"
-                                + "2. 左侧「API 权限」→ 添加权限 → "
-                                + "搜索「Xbox Live」\n"
-                                + "3. 勾选「XboxLive.signin」→ 添加\n"
-                                + "4. 点「代表组织授予管理员同意」，等状态变成绿色勾\n"
-                                + "5. 回到启动器重新登录\n\n"
+                        msg = "登录被微软拒绝：这个应用没有获得 XboxLive.signin 权限。\n\n"
+                                + "常见原因是 Azure 应用是「仅此组织目录中的账户」。\n"
+                                + "请到 Azure 门户 → 应用注册 → 选中客户端 ID 为\n   "
+                                + Constants.MS_CLIENT_ID + " 的应用\n"
+                                + "→ 「身份验证」→ 把「支持的账户类型」改为\n"
+                                + "   「任何组织目录中的账户和个人 Microsoft 账户」并保存，\n"
+                                + "然后重新登录。\n\n"
                                 + "原始错误：" + msg;
                     }
                     showError("登录失败", msg);
@@ -522,19 +522,22 @@ public final class HomePage {
      *
      * <p>页面必须和签发设备码的端点配套，否则会提示「代码无效」：</p>
      * <ul>
-     *   <li>{@code consumers} 的码只能用在 MSA 页面（www.microsoft.com/link），
-     *       不能改写成 Entra 页面。</li>
-     *   <li>{@code common / organizations} 的码用在 Entra 页面；
-     *       如果拿到的是老式地址，改写成 microsoft.com/devicelogin。</li>
+     *   <li>{@code consumers}：服务端给的是 {@code www.microsoft.com/link}，
+     *       会跳到 login.live.com —— 那是给纯 MSA 应用用的，
+     *       Azure 注册的应用会被「第一方应用不允许用户同意」拒绝。
+     *       所以统一改写成 Entra 的消费者设备页
+     *       {@code login.microsoftonline.com/consumers/oauth2/deviceauth}。</li>
+     *   <li>{@code common / organizations}：用 Entra 页面；
+     *       老式地址改写成 {@code microsoft.com/devicelogin}。</li>
      * </ul>
      */
     private static String withOtc(String uri, String code, String tenant) {
-        String base = uri == null ? "" : uri.trim();
-        boolean msa = "consumers".equals(tenant);
-        if (msa) {
-            // 保持 MSA 页面，不做改写
-            if (base.isBlank()) base = "https://www.microsoft.com/link";
+        String base;
+        if ("consumers".equals(tenant)) {
+            // 关键：不要把 Azure 应用丢给 login.live.com
+            base = "https://login.microsoftonline.com/consumers/oauth2/deviceauth";
         } else {
+            base = uri == null ? "" : uri.trim();
             if (base.isBlank()
                     || base.contains("microsoft.com/link")
                     || base.contains("login.live.com/oauth20_remoteconnect")) {
