@@ -39,9 +39,9 @@ public final class Downloader {
     /** 默认并发连接数，可在设置里调整 */
     private static volatile int defaultConnections = 8;
 
-    /** 设置默认并发数（1-32） */
+    /** 设置默认并发数（1-64，和设置页的上限保持一致） */
     public static void setDefaultConnections(int n) {
-        defaultConnections = Math.max(1, Math.min(32, n));
+        defaultConnections = Math.max(1, Math.min(64, n));
         Log.info("下载并发数已设为 " + defaultConnections);
     }
 

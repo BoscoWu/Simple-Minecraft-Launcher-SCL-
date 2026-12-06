@@ -311,6 +311,37 @@ public final class SettingsPage {
         threadsSpinner = new Spinner<>(1, 64, Math.min(64, savedThreads));
         threadsSpinner.setEditable(true);
         threadsSpinner.setPrefWidth(100);
+
+        // 并发数改完就写进配置并立即生效（游戏下载、Java 下载、
+        // 更新包下载都读同一个值，不用重启也不用点「保存设置」）
+        Runnable applyThreads = () -> {
+            int n = threadsSpinner.getValue() == null ? 8 : threadsSpinner.getValue();
+            n = Math.max(1, Math.min(64, n));
+            com.simplemc.launcher.util.Downloader.setDefaultConnections(n);
+            config.set("download_threads", String.valueOf(n)).save();
+            Log.info("下载并发数已保存: " + n);
+        };
+        threadsSpinner.valueProperty().addListener((o, a, b) -> {
+            if (b != null) applyThreads.run();
+        });
+        // 可编辑 Spinner 里手打的值，回车/失焦时才提交
+        Runnable commitEditor = () -> {
+            try {
+                String text = threadsSpinner.getEditor().getText();
+                int v = Integer.parseInt(text == null ? "" : text.replaceAll("\\D", ""));
+                v = Math.max(1, Math.min(64, v));
+                threadsSpinner.getValueFactory().setValue(v);
+                threadsSpinner.getEditor().setText(String.valueOf(v));
+            } catch (Exception e) {
+                // 输入不合法就还原成当前值
+                threadsSpinner.getEditor().setText(
+                        String.valueOf(threadsSpinner.getValue()));
+            }
+        };
+        threadsSpinner.getEditor().setOnAction(e -> commitEditor.run());
+        threadsSpinner.focusedProperty().addListener((o, was, now) -> {
+            if (!now) commitEditor.run();
+        });
         Label threadHint = new Label("并发下载数。实测 32 线程约 5 MB/s，低了明显变慢（推荐 32）");
         threadHint.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         threadRow.getChildren().addAll(threadLabel, threadsSpinner, threadHint);
