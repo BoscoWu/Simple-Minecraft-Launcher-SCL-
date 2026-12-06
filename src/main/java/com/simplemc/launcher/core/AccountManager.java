@@ -119,12 +119,29 @@ public final class AccountManager {
 
     // ---------------- 正版登录（MinecraftAuth） ----------------
 
-    /** 应用配置：Azure 客户端 ID + 消费者端点 + 离线访问 scope */
+    /**
+     * 应用配置：官方 Minecraft Java 版 title ID + LIVE 端点。
+     *
+     * <p>为什么不用自己的 Azure 客户端 ID：</p>
+     * <ul>
+     *   <li>Azure 注册的 GUID 应用走 {@code /common} 时，令牌签发要求应用
+     *       预先声明 {@code XboxLive.signin} 权限，而门户里搜不到这个 API
+     *       （微软第一方资源），配不了 → {@code AADSTS70011}</li>
+     *   <li>走 {@code /consumers} 时，设备码在 consumers 设备页上会提示
+     *       「该代码无法工作」</li>
+     *   <li>走 {@code login.live.com} 时，Azure 应用会被
+     *       「第一方应用不允许用户同意」拒绝</li>
+     * </ul>
+     *
+     * <p>而 {@link MsaConstants#JAVA_TITLE_ID} 是官方 Java 版 title，
+     * 配合 {@link MsaEnvironment#LIVE} 和 {@code MBI_SSL} scope，
+     * 个人 Microsoft 账户可以直接登录，不需要任何 Azure 配置。</p>
+     */
     private static MsaApplicationConfig appConfig() {
         return new MsaApplicationConfig(
-                Constants.MS_CLIENT_ID,
-                MsaConstants.SCOPE_OFFLINE_ACCESS)
-                .withEnvironment(MsaEnvironment.MICROSOFT_ONLINE_CONSUMERS);
+                MsaConstants.JAVA_TITLE_ID,
+                MsaConstants.SCOPE_TITLE_AUTH)
+                .withEnvironment(MsaEnvironment.LIVE);
     }
 
     /**
@@ -157,13 +174,12 @@ public final class AccountManager {
     /**
      * 登录页地址。
      *
-     * <p>库返回的 verificationUri 是 {@code www.microsoft.com/link}，
-     * 会跳到 login.live.com —— 那里不接受 Azure 注册的应用。
-     * 统一改写成 Entra 的消费者设备页。</p>
+     * <p>直接采用库给的 {@code verificationUri?otc=设备码}
+     * （LIVE 环境下是 {@code www.microsoft.com/link}）。
+     * 这个页面和签发设备码的 LIVE 端点配套，代码会被自动填入并接受。</p>
      */
     private static String verificationPage(MsaDeviceCode dc) {
-        return "https://login.microsoftonline.com/consumers/oauth2/deviceauth?otc="
-                + dc.getUserCode();
+        return dc.getDirectVerificationUri();
     }
 
     /** 资料名（失败时返回空串，不抛异常） */

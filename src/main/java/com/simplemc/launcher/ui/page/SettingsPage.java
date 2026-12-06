@@ -146,15 +146,12 @@ public final class SettingsPage {
         authModeCombo.setValue("设备代码流");
         launchBox.getChildren().add(labeledField("正版验证方式", authModeCombo));
 
-        // 正版登录固定走 Azure 应用（common 端点）。
-        // 个人账户（login.live.com）只接受在微软账户开发者中心注册、
-        // 形如 00000000402b5328 的客户端 ID；Azure 门户注册的 GUID 会被
-        // 「第一方应用不允许用户同意」直接拒绝，所以不给这个选项。
-        Label msHint = new Label("正版登录固定使用设备代码流（Azure 应用通道），"
-                + "登录页会显示你的应用名。\n"
-                + "若提示 AADSTS70011，说明该应用还没配置"
-                + "「Xbox Live → XboxLive.signin」权限，"
-                + "需要到 Azure 门户添加并授予管理员同意。");
+        // 正版登录：设备代码流，用官方 Java 版 title ID（LIVE 端点）。
+        // 自己的 Azure 客户端 ID 三种端点都试过了，全部走不通，
+        // 细节见 AccountManager.appConfig() 的注释。
+        Label msHint = new Label("正版登录用设备代码流：点「正版登录」后自动复制设备码、"
+                + "自动打开浏览器，登录完自动完成。\n"
+                + "令牌过期会自动续期，下次启动无需重新登录。");
         msHint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         msHint.setWrapText(true);
         launchBox.getChildren().add(msHint);
