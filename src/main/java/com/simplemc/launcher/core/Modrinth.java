@@ -51,8 +51,44 @@ public final class Modrinth {
      * @param loader        加载器过滤（可为 null）
      * @param limit         返回条数
      */
+    /**
+     * 搜索项目。
+     *
+     * <p>中文查询会先翻成英文再搜：Modrinth 只匹配项目标题，
+     * 而绝大多数模组标题是英文，直接搜「苹果皮」「旅行地图」会 0 条。
+     * 翻译结果排在前面，原文结果接在后面（去重），
+     * 这样搜「钠」既能看到 Sodium 本体，也能看到中文汉化包。</p>
+     */
     public static List<Hit> search(Category category, String query,
                                    String gameVersion, String loader, int limit)
+            throws Exception {
+        String alias = ChineseAlias.hasCjk(query)
+                ? ChineseAlias.resolve(query) : null;
+        if (alias == null) {
+            return searchOnce(category, query, gameVersion, loader, limit);
+        }
+
+        Log.info("中文搜索「" + query.trim() + "」→ 英文「" + alias + "」");
+        List<Hit> primary = searchOnce(category, alias, gameVersion, loader, limit);
+
+        // 原文也搜一次，结果接在后面（避免把汉化包之类的漏掉）
+        List<Hit> merged = new ArrayList<>(primary);
+        try {
+            List<Hit> original = searchOnce(category, query, gameVersion, loader, limit);
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (Hit h : merged) seen.add(h.id());
+            for (Hit h : original) {
+                if (merged.size() >= limit) break;
+                if (seen.add(h.id())) merged.add(h);
+            }
+        } catch (Exception e) {
+            Log.warn("原文搜索失败（忽略）: " + e.getMessage());
+        }
+        return merged.size() > limit ? merged.subList(0, limit) : merged;
+    }
+
+    private static List<Hit> searchOnce(Category category, String query,
+                                        String gameVersion, String loader, int limit)
             throws Exception {
         StringBuilder url = new StringBuilder(API).append("/search?limit=").append(limit);
 
