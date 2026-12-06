@@ -102,36 +102,58 @@ public final class AccountManager {
         Exception last = null;
         for (String tenant : new String[]{"common", "organizations", "consumers"}) {
             try {
-                HttpResponse<String> resp = postForm(
-                        "https://login.microsoftonline.com/" + tenant
-                                + "/oauth2/v2.0/devicecode",
-                        java.util.Map.of(
-                                "client_id", Constants.MS_CLIENT_ID,
-                                "scope", Constants.MS_SCOPE));
-                JsonNode j = Http.MAPPER.readTree(resp.body());
-                if (resp.statusCode() != 200) {
-                    String err = j.path("error").asText("HTTP " + resp.statusCode());
-                    String desc = j.path("error_description").asText("");
-                    last = new IllegalStateException("申请设备码失败(" + tenant + "): "
-                            + err + (desc.isBlank() ? "" : " - " + desc));
-                    Log.warn(last.getMessage());
-                    continue;
-                }
-                Log.info("设备码端点: " + tenant + "，登录页: "
-                        + j.path("verification_uri").asText(""));
-                return new DeviceCode(
-                        j.path("user_code").asText(),
-                        j.path("device_code").asText(),
-                        j.path("verification_uri").asText(""),
-                        j.path("expires_in").asInt(900),
-                        j.path("interval").asInt(5),
-                        tenant);
+                return requestDeviceCode(tenant);
             } catch (Exception e) {
                 last = e;
-                Log.warn("申请设备码失败(" + tenant + "): " + e.getMessage());
             }
         }
         throw last != null ? last : new IllegalStateException("申请设备码失败");
+    }
+
+    /** 指定端点申请设备码 */
+    public static DeviceCode requestDeviceCode(String tenant) throws Exception {
+        try {
+            HttpResponse<String> resp = postForm(
+                    "https://login.microsoftonline.com/" + tenant
+                            + "/oauth2/v2.0/devicecode",
+                    java.util.Map.of(
+                            "client_id", Constants.MS_CLIENT_ID,
+                            "scope", Constants.MS_SCOPE));
+            JsonNode j = Http.MAPPER.readTree(resp.body());
+            if (resp.statusCode() != 200) {
+                String err = j.path("error").asText("HTTP " + resp.statusCode());
+                String desc = j.path("error_description").asText("");
+                throw new IllegalStateException("申请设备码失败(" + tenant + "): "
+                        + err + (desc.isBlank() ? "" : " - " + desc));
+            }
+            Log.info("设备码端点: " + tenant + "，登录页: "
+                    + j.path("verification_uri").asText(""));
+            return new DeviceCode(
+                    j.path("user_code").asText(),
+                    j.path("device_code").asText(),
+                    j.path("verification_uri").asText(""),
+                    j.path("expires_in").asInt(900),
+                    j.path("interval").asInt(5),
+                    tenant);
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("申请设备码失败(" + tenant + "): " + e.getMessage());
+        }
+    }
+
+    /**
+     * 判断是不是「应用没配置 Xbox Live 权限」导致的失败。
+     *
+     * <p>AADSTS70011 / invalid_scope 表示这个 Azure 应用没有把
+     * {@code XboxLive.signin} 配进 API 权限，令牌签发不了。
+     * 这种时候改用 consumers（MSA 通道）通常还能登录。</p>
+     */
+    public static boolean isScopeProblem(Throwable t) {
+        String msg = t == null ? "" : String.valueOf(t.getMessage());
+        return msg.contains("invalid_scope")
+                || msg.contains("AADSTS70011")
+                || msg.contains("is not configured for this tenant");
     }
 
     /**

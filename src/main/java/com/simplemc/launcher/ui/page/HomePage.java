@@ -406,7 +406,12 @@ public final class HomePage {
      * 正版登录（设备代码流）。
      *
      * <p>点一下之后全自动：申请设备码 → 复制到剪贴板 → 自动打开浏览器 →
-     * 后台轮询登录状态 → 成功后写入账户。全程不用用户手动点「确定」。</p>
+     * 后台轮询登录状态 → 成功后写入账户。</p>
+     *
+     * <p><b>端点降级</b>：先用 common（登录页会显示自己的 Azure 应用）。
+     * 如果这个应用没有配置 Xbox Live 权限，令牌签发会返回
+     * {@code invalid_scope / AADSTS70011}，此时自动换成 consumers
+     * （个人账户通道）重来一遍，不需要用户去 Azure 改配置。</p>
      */
     private void doPremiumLogin() {
         CompletableFuture.runAsync(() -> {
@@ -417,95 +422,142 @@ public final class HomePage {
                 Platform.runLater(() -> showError("获取设备码失败", e.getMessage()));
                 return;
             }
+            Platform.runLater(() -> showDeviceLoginDialog(dc));
+        });
+    }
 
-            // 1. 复制设备码到剪贴板（浏览器登录页可粘贴）
-            copyToClipboard(dc.userCode());
+    /** 建设备码登录窗口，并在后台轮询（必要时自动降级端点） */
+    private void showDeviceLoginDialog(AccountManager.DeviceCode first) {
+        boolean[] cancelled = {false};
+        // 当前正在用的设备码（降级后会换新的）
+        AccountManager.DeviceCode[] cur = {first};
 
-            // 2. 自动打开浏览器，带上 otc 参数自动填码
-            String url = withOtc(dc.verificationUri(), dc.userCode());
-            openBrowser(url);
+        javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
+        dlg.setTitle("Microsoft 正版登录");
+        dlg.initOwner(window.stage());
+        dlg.getDialogPane().getButtonTypes().setAll(javafx.scene.control.ButtonType.CANCEL);
 
-            // 3. 非阻塞进度窗口 + 后台轮询
-            boolean[] cancelled = {false};
-            Platform.runLater(() -> {
-                javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
-                dlg.setTitle("Microsoft 正版登录");
-                dlg.initOwner(window.stage());
-                dlg.getDialogPane().getButtonTypes().setAll(
-                        javafx.scene.control.ButtonType.CANCEL);
+        Label codeLbl = new Label(first.userCode());
+        codeLbl.setStyle("-fx-font-size: 26px; -fx-font-weight: bold;"
+                + "-fx-text-fill: " + Theme.PRIMARY + ";");
+        Label tip = new Label("设备码已复制到剪贴板，已自动打开浏览器登录页。");
+        tip.setStyle("-fx-font-size: 12.5px; -fx-text-fill: " + Theme.TEXT + ";");
+        tip.setWrapText(true);
+        Label status = new Label("等待你在浏览器中完成登录…");
+        status.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        status.setWrapText(true);
 
-                Label codeLbl = new Label(dc.userCode());
-                codeLbl.setStyle("-fx-font-size: 26px; -fx-font-weight: bold;"
-                        + "-fx-text-fill: " + Theme.PRIMARY + ";");
-                Label tip = new Label("已复制设备码到剪贴板，并已打开浏览器登录页。");
-                tip.setStyle("-fx-font-size: 12.5px; -fx-text-fill: " + Theme.TEXT + ";");
-                Label status = new Label("等待你在浏览器中完成登录…");
-                status.setStyle("-fx-font-size: 12px; -fx-text-fill: "
-                        + Theme.TEXT_MUTED + ";");
-                status.setWrapText(true);
+        Button reOpen = new Button("重新打开浏览器");
+        reOpen.getStyleClass().add("btn-default");
+        reOpen.setOnAction(e -> openBrowser(withOtc(
+                cur[0].verificationUri(), cur[0].userCode(), cur[0].tenant())));
+        Button copy = new Button("复制设备码");
+        copy.getStyleClass().add("btn-default");
+        copy.setOnAction(e -> copyToClipboard(cur[0].userCode()));
+        HBox acts = new HBox(8, reOpen, copy);
 
-                Button reOpen = new Button("重新打开浏览器");
-                reOpen.getStyleClass().add("btn-default");
-                reOpen.setOnAction(e -> openBrowser(url));
-                Button copy = new Button("复制设备码");
-                copy.getStyleClass().add("btn-default");
-                copy.setOnAction(e -> copyToClipboard(dc.userCode()));
-                HBox acts = new HBox(8, reOpen, copy);
+        VBox box = new VBox(10, tip, codeLbl, acts, status);
+        box.setPadding(new Insets(10, 4, 4, 4));
+        dlg.getDialogPane().setContent(box);
+        dlg.getDialogPane().setPrefWidth(430);
 
-                VBox box = new VBox(10, tip, codeLbl, acts, status);
-                box.setPadding(new Insets(10, 4, 4, 4));
-                dlg.getDialogPane().setContent(box);
-                dlg.getDialogPane().setPrefWidth(420);
+        dlg.setOnHidden(e -> cancelled[0] = true);
 
-                dlg.setOnHidden(e -> cancelled[0] = true);
-                dlg.show();
+        // 第一次：复制 + 开浏览器（这里是 FX 线程，剪贴板才允许操作）
+        copyToClipboard(first.userCode());
+        openBrowser(withOtc(first.verificationUri(), first.userCode(), first.tenant()));
+        dlg.show();
 
-                CompletableFuture.runAsync(() -> {
-                    try {
-                        AccountManager.Account acc = AccountManager.loginWithDeviceCode(
-                                dc, () -> cancelled[0],
-                                msg -> Platform.runLater(() -> status.setText(msg)));
-                        Platform.runLater(() -> {
-                            premiumSession = acc;
-                            config.set("username", acc.username)
-                                    .set("auth_mode", "正版")
-                                    .set("ms_refresh_token", acc.refreshToken)
-                                    .set("ms_expires_at", String.valueOf(acc.expiresAt))
-                                    .save();
-                            refreshAccount();
-                            dlg.setOnHidden(null);
-                            dlg.close();
-                            Log.info("正版登录成功: " + acc.username);
-                        });
-                    } catch (Exception ex) {
-                        Platform.runLater(() -> {
-                            dlg.setOnHidden(null);
-                            dlg.close();
-                            if (!cancelled[0]) {
+        CompletableFuture.runAsync(() -> {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                AccountManager.DeviceCode dc = cur[0];
+                try {
+                    AccountManager.Account acc = AccountManager.loginWithDeviceCode(
+                            dc, () -> cancelled[0],
+                            msg -> Platform.runLater(() -> status.setText(msg)));
+                    Platform.runLater(() -> {
+                        premiumSession = acc;
+                        config.set("username", acc.username)
+                                .set("auth_mode", "正版")
+                                .set("ms_refresh_token", acc.refreshToken)
+                                .set("ms_expires_at", String.valueOf(acc.expiresAt))
+                                .save();
+                        refreshAccount();
+                        dlg.setOnHidden(null);
+                        dlg.close();
+                        Log.info("正版登录成功: " + acc.username);
+                    });
+                    return;
+                } catch (Exception ex) {
+                    // 应用没配 Xbox Live 权限 → 自动改用个人账户通道
+                    boolean scopeIssue = AccountManager.isScopeProblem(ex);
+                    if (attempt == 0 && scopeIssue && !cancelled[0]) {
+                        Log.warn("该 Azure 应用未配置 Xbox Live 权限，改用 consumers 端点重试");
+                        AccountManager.DeviceCode fallback;
+                        try {
+                            fallback = AccountManager.requestDeviceCode("consumers");
+                        } catch (Exception e2) {
+                            Platform.runLater(() -> {
+                                dlg.setOnHidden(null);
+                                dlg.close();
                                 showError("登录失败", ex.getMessage());
-                            }
+                            });
+                            return;
+                        }
+                        cur[0] = fallback;
+                        Platform.runLater(() -> {
+                            tip.setText("该应用未配置 Xbox Live 权限，已自动改用"
+                                    + "个人账户方式登录（新设备码如下）。");
+                            codeLbl.setText(fallback.userCode());
+                            status.setText("已重新打开浏览器，请用新的设备码登录…");
+                            copyToClipboard(fallback.userCode());
+                            openBrowser(withOtc(fallback.verificationUri(),
+                                    fallback.userCode(), fallback.tenant()));
                         });
+                        continue;
                     }
-                });
-            });
+                    Platform.runLater(() -> {
+                        dlg.setOnHidden(null);
+                        dlg.close();
+                        if (!cancelled[0]) {
+                            String msg = String.valueOf(ex.getMessage());
+                            if (AccountManager.isScopeProblem(ex)) {
+                                msg += "\n\n解决办法：在 Azure 门户给这个应用添加"
+                                        + "「Xbox Live → XboxLive.signin」权限"
+                                        + "并授予管理员同意。";
+                            }
+                            showError("登录失败", msg);
+                        }
+                    });
+                    return;
+                }
+            }
         });
     }
 
     /**
      * 给验证地址补上 otc 参数，微软登录页会自动填好设备码。
      *
-     * <p>如果服务端给的是老式 MSA 页面（{@code www.microsoft.com/link} →
-     * login.live.com/oauth20_remoteconnect.srf），统一改走
-     * {@code microsoft.com/devicelogin}：那是 Entra 应用的设备登录页，
-     * 会显示应用名称，个人账户和工作/学校账户都能用。</p>
+     * <p>页面必须和签发设备码的端点配套，否则会提示「代码无效」：</p>
+     * <ul>
+     *   <li>{@code consumers} 的码只能用在 MSA 页面（www.microsoft.com/link），
+     *       不能改写成 Entra 页面。</li>
+     *   <li>{@code common / organizations} 的码用在 Entra 页面；
+     *       如果拿到的是老式地址，改写成 microsoft.com/devicelogin。</li>
+     * </ul>
      */
-    private static String withOtc(String uri, String code) {
-        String base = uri == null || uri.isBlank()
-                ? "https://microsoft.com/devicelogin" : uri.trim();
-        // 老页面换掉，避免出现「不是自己应用」的界面
-        if (base.contains("microsoft.com/link")
-                || base.contains("login.live.com/oauth20_remoteconnect")) {
-            base = "https://microsoft.com/devicelogin";
+    private static String withOtc(String uri, String code, String tenant) {
+        String base = uri == null ? "" : uri.trim();
+        boolean msa = "consumers".equals(tenant);
+        if (msa) {
+            // 保持 MSA 页面，不做改写
+            if (base.isBlank()) base = "https://www.microsoft.com/link";
+        } else {
+            if (base.isBlank()
+                    || base.contains("microsoft.com/link")
+                    || base.contains("login.live.com/oauth20_remoteconnect")) {
+                base = "https://microsoft.com/devicelogin";
+            }
         }
         String sep = base.contains("?") ? "&" : "?";
         return base + sep + "otc=" + code;
