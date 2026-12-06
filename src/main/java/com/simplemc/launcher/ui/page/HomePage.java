@@ -406,23 +406,21 @@ public final class HomePage {
      * 正版登录（设备代码流）。
      *
      * <p>点一下之后全自动：申请设备码 → 复制到剪贴板 → 自动打开浏览器 →
-     * 后台轮询登录状态 → 成功后写入账户。</p>
+     * 后台轮询登录状态 → 成功后写入账户。全程只登录一次。</p>
      *
-     * <p><b>只登录一次。</b>通道由设置里的「正版登录通道」决定：</p>
-     * <ul>
-     *   <li>个人账户（默认）→ consumers 端点。不需要 Azure 应用配置权限，
-     *       兼容性最好，登录页是微软通用页面。</li>
-     *   <li>Azure 应用 → common 端点。登录页会显示应用名，
-     *       但应用必须配置 Xbox Live → XboxLive.signin 权限，
-     *       否则令牌签发会报 AADSTS70011。</li>
-     * </ul>
+     * <p>固定使用 common 端点（Entra 设备登录页，会显示应用名）。
+     * Azure 门户注册的客户端 ID 不能用 login.live.com 那条路：
+     * 会报「The application is a first party application, the user does not
+     * have consent, and users are not permitted to consent to first party
+     * applications」。</p>
      *
-     * <p>之前是「先 common，失败再 consumers」，等于让用户白登一次，
-     * 这个重试已经删掉了。</p>
+     * <p>common 端点要求该应用配置了 Xbox Live → XboxLive.signin 权限，
+     * 否则令牌签发会报 AADSTS70011（这是 Azure 侧配置，代码无法绕过）。</p>
      */
     private void doPremiumLogin() {
-        String channel = config.getString("ms_channel");
-        String tenant = "app".equalsIgnoreCase(channel) ? "common" : "consumers";
+        // 固定走 common：Azure 门户注册的客户端 ID 只有这条路可用，
+        // login.live.com 会以「第一方应用不允许用户同意」拒绝。
+        String tenant = "common";
         CompletableFuture.runAsync(() -> {
             AccountManager.DeviceCode dc;
             try {
@@ -501,13 +499,16 @@ public final class HomePage {
                     if (cancelled[0]) return;
                     String msg = String.valueOf(ex.getMessage());
                     if (AccountManager.isScopeProblem(ex)) {
-                        msg = "这个 Azure 应用没有配置 Xbox Live 权限，"
-                                + "所以令牌签发被拒绝。\n\n"
-                                + "两种解决办法：\n"
-                                + "1. 到「设置 → 正版登录通道」改成「个人账户」，"
-                                + "直接就能登录（推荐）\n"
-                                + "2. 或者在 Azure 门户给该应用添加"
-                                + "「Xbox Live → XboxLive.signin」权限并授予管理员同意\n\n"
+                        msg = "这个 Azure 应用没有配置 Xbox Live 权限，所以令牌签发被拒绝。\n\n"
+                                + "修复步骤（只需要做一次）：\n"
+                                + "1. 打开 portal.azure.com → 应用注册 → "
+                                + "选中客户端 ID 为\n   " + Constants.MS_CLIENT_ID
+                                + " 的应用\n"
+                                + "2. 左侧「API 权限」→ 添加权限 → "
+                                + "搜索「Xbox Live」\n"
+                                + "3. 勾选「XboxLive.signin」→ 添加\n"
+                                + "4. 点「代表组织授予管理员同意」，等状态变成绿色勾\n"
+                                + "5. 回到启动器重新登录\n\n"
                                 + "原始错误：" + msg;
                     }
                     showError("登录失败", msg);

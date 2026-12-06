@@ -35,8 +35,10 @@ public final class Config {
         defaults.put("max_mem", "2048");
         defaults.put("min_mem", "1024");
         defaults.put("mem_unit", "MB");
-        // 正版登录通道：personal（个人账户，默认）/ app（Azure 应用）
-        defaults.put("ms_channel", "personal");
+        // 正版登录通道：app（Azure 应用，默认）/ personal（个人账户 MSA）
+        // Azure 注册的客户端 ID 只有 app 通道可用：MSA 的 login.live.com
+        // 会以「第一方应用不允许用户同意」为由直接拒绝。
+        defaults.put("ms_channel", "app");
         defaults.put("jvm_args", "");
         defaults.put("game_args", "");
         defaults.put("java_path", "");

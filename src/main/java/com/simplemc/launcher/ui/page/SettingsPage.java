@@ -37,8 +37,6 @@ public final class SettingsPage {
     private ComboBox<String> priorityCombo;
     private ComboBox<String> windowSizeCombo;
     private ComboBox<String> authModeCombo;
-    /** 正版登录通道：个人账户 / Azure 应用 */
-    private ComboBox<String> msChannelCombo;
     private ComboBox<String> ipProtocolCombo;
     private ComboBox<String> downloadSourceCombo;
     private Spinner<Integer> threadsSpinner;
@@ -148,20 +146,18 @@ public final class SettingsPage {
         authModeCombo.setValue("设备代码流");
         launchBox.getChildren().add(labeledField("正版验证方式", authModeCombo));
 
-        // 正版登录通道：决定用哪个端点、打开哪个登录页
-        msChannelCombo = new ComboBox<>();
-        msChannelCombo.setMaxWidth(Double.MAX_VALUE);
-        msChannelCombo.getItems().addAll("个人账户（推荐）", "Azure 应用");
-        msChannelCombo.setValue("app".equalsIgnoreCase(config.getString("ms_channel"))
-                ? "Azure 应用" : "个人账户（推荐）");
-        Label msHint = new Label("个人账户：兼容性最好，一次登录即可，"
-                + "登录页是微软通用页面。\n"
-                + "Azure 应用：登录页会显示你的应用名，"
-                + "但该应用必须已配置 Xbox Live → XboxLive.signin 权限，"
-                + "否则会报 AADSTS70011。");
+        // 正版登录固定走 Azure 应用（common 端点）。
+        // 个人账户（login.live.com）只接受在微软账户开发者中心注册、
+        // 形如 00000000402b5328 的客户端 ID；Azure 门户注册的 GUID 会被
+        // 「第一方应用不允许用户同意」直接拒绝，所以不给这个选项。
+        Label msHint = new Label("正版登录固定使用设备代码流（Azure 应用通道），"
+                + "登录页会显示你的应用名。\n"
+                + "若提示 AADSTS70011，说明该应用还没配置"
+                + "「Xbox Live → XboxLive.signin」权限，"
+                + "需要到 Azure 门户添加并授予管理员同意。");
         msHint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         msHint.setWrapText(true);
-        launchBox.getChildren().addAll(labeledField("正版登录通道", msChannelCombo), msHint);
+        launchBox.getChildren().add(msHint);
 
         // IP 协议偏好
         ipProtocolCombo = new ComboBox<>();
@@ -941,8 +937,6 @@ public final class SettingsPage {
                 .set("process_priority", priorityCombo.getValue())
                 .set("window_size", windowSizeCombo.getValue())
                 .set("auth_flow", authModeCombo.getValue())
-                .set("ms_channel", "Azure 应用".equals(msChannelCombo.getValue())
-                        ? "app" : "personal")
                 .set("ip_preference", ipProtocolCombo.getValue())
                 .set("proxy", proxyField.getText())
                 .set("download_threads", String.valueOf(threadsSpinner.getValue()))
