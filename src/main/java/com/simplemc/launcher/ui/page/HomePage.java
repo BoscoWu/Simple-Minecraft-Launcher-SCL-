@@ -408,16 +408,25 @@ public final class HomePage {
      * <p>点一下之后全自动：申请设备码 → 复制到剪贴板 → 自动打开浏览器 →
      * 后台轮询登录状态 → 成功后写入账户。</p>
      *
-     * <p><b>端点降级</b>：先用 common（登录页会显示自己的 Azure 应用）。
-     * 如果这个应用没有配置 Xbox Live 权限，令牌签发会返回
-     * {@code invalid_scope / AADSTS70011}，此时自动换成 consumers
-     * （个人账户通道）重来一遍，不需要用户去 Azure 改配置。</p>
+     * <p><b>只登录一次。</b>通道由设置里的「正版登录通道」决定：</p>
+     * <ul>
+     *   <li>个人账户（默认）→ consumers 端点。不需要 Azure 应用配置权限，
+     *       兼容性最好，登录页是微软通用页面。</li>
+     *   <li>Azure 应用 → common 端点。登录页会显示应用名，
+     *       但应用必须配置 Xbox Live → XboxLive.signin 权限，
+     *       否则令牌签发会报 AADSTS70011。</li>
+     * </ul>
+     *
+     * <p>之前是「先 common，失败再 consumers」，等于让用户白登一次，
+     * 这个重试已经删掉了。</p>
      */
     private void doPremiumLogin() {
+        String channel = config.getString("ms_channel");
+        String tenant = "app".equalsIgnoreCase(channel) ? "common" : "consumers";
         CompletableFuture.runAsync(() -> {
             AccountManager.DeviceCode dc;
             try {
-                dc = AccountManager.requestDeviceCode();
+                dc = AccountManager.requestDeviceCode(tenant);
             } catch (Exception e) {
                 Platform.runLater(() -> showError("获取设备码失败", e.getMessage()));
                 return;
@@ -426,7 +435,7 @@ public final class HomePage {
         });
     }
 
-    /** 建设备码登录窗口，并在后台轮询（必要时自动降级端点） */
+    /** 建设备码登录窗口，并在后台轮询 */
     private void showDeviceLoginDialog(AccountManager.DeviceCode first) {
         boolean[] cancelled = {false};
         // 当前正在用的设备码（降级后会换新的）
@@ -450,10 +459,10 @@ public final class HomePage {
         Button reOpen = new Button("重新打开浏览器");
         reOpen.getStyleClass().add("btn-default");
         reOpen.setOnAction(e -> openBrowser(withOtc(
-                cur[0].verificationUri(), cur[0].userCode(), cur[0].tenant())));
+                first.verificationUri(), first.userCode(), first.tenant())));
         Button copy = new Button("复制设备码");
         copy.getStyleClass().add("btn-default");
-        copy.setOnAction(e -> copyToClipboard(cur[0].userCode()));
+        copy.setOnAction(e -> copyToClipboard(first.userCode()));
         HBox acts = new HBox(8, reOpen, copy);
 
         VBox box = new VBox(10, tip, codeLbl, acts, status);
@@ -469,68 +478,40 @@ public final class HomePage {
         dlg.show();
 
         CompletableFuture.runAsync(() -> {
-            for (int attempt = 0; attempt < 2; attempt++) {
-                AccountManager.DeviceCode dc = cur[0];
-                try {
-                    AccountManager.Account acc = AccountManager.loginWithDeviceCode(
-                            dc, () -> cancelled[0],
-                            msg -> Platform.runLater(() -> status.setText(msg)));
-                    Platform.runLater(() -> {
-                        premiumSession = acc;
-                        config.set("username", acc.username)
-                                .set("auth_mode", "正版")
-                                .set("ms_refresh_token", acc.refreshToken)
-                                .set("ms_expires_at", String.valueOf(acc.expiresAt))
-                                .save();
-                        refreshAccount();
-                        dlg.setOnHidden(null);
-                        dlg.close();
-                        Log.info("正版登录成功: " + acc.username);
-                    });
-                    return;
-                } catch (Exception ex) {
-                    // 应用没配 Xbox Live 权限 → 自动改用个人账户通道
-                    boolean scopeIssue = AccountManager.isScopeProblem(ex);
-                    if (attempt == 0 && scopeIssue && !cancelled[0]) {
-                        Log.warn("该 Azure 应用未配置 Xbox Live 权限，改用 consumers 端点重试");
-                        AccountManager.DeviceCode fallback;
-                        try {
-                            fallback = AccountManager.requestDeviceCode("consumers");
-                        } catch (Exception e2) {
-                            Platform.runLater(() -> {
-                                dlg.setOnHidden(null);
-                                dlg.close();
-                                showError("登录失败", ex.getMessage());
-                            });
-                            return;
-                        }
-                        cur[0] = fallback;
-                        Platform.runLater(() -> {
-                            tip.setText("该应用未配置 Xbox Live 权限，已自动改用"
-                                    + "个人账户方式登录（新设备码如下）。");
-                            codeLbl.setText(fallback.userCode());
-                            status.setText("已重新打开浏览器，请用新的设备码登录…");
-                            copyToClipboard(fallback.userCode());
-                            openBrowser(withOtc(fallback.verificationUri(),
-                                    fallback.userCode(), fallback.tenant()));
-                        });
-                        continue;
+            try {
+                AccountManager.Account acc = AccountManager.loginWithDeviceCode(
+                        first, () -> cancelled[0],
+                        msg -> Platform.runLater(() -> status.setText(msg)));
+                Platform.runLater(() -> {
+                    premiumSession = acc;
+                    config.set("username", acc.username)
+                            .set("auth_mode", "正版")
+                            .set("ms_refresh_token", acc.refreshToken)
+                            .set("ms_expires_at", String.valueOf(acc.expiresAt))
+                            .save();
+                    refreshAccount();
+                    dlg.setOnHidden(null);
+                    dlg.close();
+                    Log.info("正版登录成功: " + acc.username);
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    dlg.setOnHidden(null);
+                    dlg.close();
+                    if (cancelled[0]) return;
+                    String msg = String.valueOf(ex.getMessage());
+                    if (AccountManager.isScopeProblem(ex)) {
+                        msg = "这个 Azure 应用没有配置 Xbox Live 权限，"
+                                + "所以令牌签发被拒绝。\n\n"
+                                + "两种解决办法：\n"
+                                + "1. 到「设置 → 正版登录通道」改成「个人账户」，"
+                                + "直接就能登录（推荐）\n"
+                                + "2. 或者在 Azure 门户给该应用添加"
+                                + "「Xbox Live → XboxLive.signin」权限并授予管理员同意\n\n"
+                                + "原始错误：" + msg;
                     }
-                    Platform.runLater(() -> {
-                        dlg.setOnHidden(null);
-                        dlg.close();
-                        if (!cancelled[0]) {
-                            String msg = String.valueOf(ex.getMessage());
-                            if (AccountManager.isScopeProblem(ex)) {
-                                msg += "\n\n解决办法：在 Azure 门户给这个应用添加"
-                                        + "「Xbox Live → XboxLive.signin」权限"
-                                        + "并授予管理员同意。";
-                            }
-                            showError("登录失败", msg);
-                        }
-                    });
-                    return;
-                }
+                    showError("登录失败", msg);
+                });
             }
         });
     }

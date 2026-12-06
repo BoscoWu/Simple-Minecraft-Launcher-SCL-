@@ -35,6 +35,8 @@ public final class Config {
         defaults.put("max_mem", "2048");
         defaults.put("min_mem", "1024");
         defaults.put("mem_unit", "MB");
+        // 正版登录通道：personal（个人账户，默认）/ app（Azure 应用）
+        defaults.put("ms_channel", "personal");
         defaults.put("jvm_args", "");
         defaults.put("game_args", "");
         defaults.put("java_path", "");

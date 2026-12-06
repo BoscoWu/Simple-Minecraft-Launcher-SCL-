@@ -37,6 +37,8 @@ public final class SettingsPage {
     private ComboBox<String> priorityCombo;
     private ComboBox<String> windowSizeCombo;
     private ComboBox<String> authModeCombo;
+    /** 正版登录通道：个人账户 / Azure 应用 */
+    private ComboBox<String> msChannelCombo;
     private ComboBox<String> ipProtocolCombo;
     private ComboBox<String> downloadSourceCombo;
     private Spinner<Integer> threadsSpinner;
@@ -145,6 +147,21 @@ public final class SettingsPage {
         authModeCombo.getItems().add("设备代码流");
         authModeCombo.setValue("设备代码流");
         launchBox.getChildren().add(labeledField("正版验证方式", authModeCombo));
+
+        // 正版登录通道：决定用哪个端点、打开哪个登录页
+        msChannelCombo = new ComboBox<>();
+        msChannelCombo.setMaxWidth(Double.MAX_VALUE);
+        msChannelCombo.getItems().addAll("个人账户（推荐）", "Azure 应用");
+        msChannelCombo.setValue("app".equalsIgnoreCase(config.getString("ms_channel"))
+                ? "Azure 应用" : "个人账户（推荐）");
+        Label msHint = new Label("个人账户：兼容性最好，一次登录即可，"
+                + "登录页是微软通用页面。\n"
+                + "Azure 应用：登录页会显示你的应用名，"
+                + "但该应用必须已配置 Xbox Live → XboxLive.signin 权限，"
+                + "否则会报 AADSTS70011。");
+        msHint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        msHint.setWrapText(true);
+        launchBox.getChildren().addAll(labeledField("正版登录通道", msChannelCombo), msHint);
 
         // IP 协议偏好
         ipProtocolCombo = new ComboBox<>();
@@ -924,6 +941,8 @@ public final class SettingsPage {
                 .set("process_priority", priorityCombo.getValue())
                 .set("window_size", windowSizeCombo.getValue())
                 .set("auth_flow", authModeCombo.getValue())
+                .set("ms_channel", "Azure 应用".equals(msChannelCombo.getValue())
+                        ? "app" : "personal")
                 .set("ip_preference", ipProtocolCombo.getValue())
                 .set("proxy", proxyField.getText())
                 .set("download_threads", String.valueOf(threadsSpinner.getValue()))
