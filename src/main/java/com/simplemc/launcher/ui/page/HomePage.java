@@ -45,6 +45,8 @@ public final class HomePage {
     private final Label playerName = new Label();
     private TextField playerNameField;
     private final Label playerStatus = new Label();
+    /** 正版登录时显示只读玩家名（名字来自微软账户，不能在启动器里改） */
+    private final Label playerNameReadOnly = new Label();
     private final ImageView avatar = new ImageView();
     private final Label versionLabel = new Label();
     private final Label welcomeTitle = new Label("欢迎使用极简 MC 启动器");
@@ -178,6 +180,13 @@ public final class HomePage {
         loginBtns.getChildren().addAll(offlineBtn, premiumBtn);
         sidebar.getChildren().add(loginBtns);
 
+        // 登录状态：显示在头像上方，一眼能看出现在是什么身份
+        playerStatus.getStyleClass().add("player-status");
+        playerStatus.setWrapText(true);
+        playerStatus.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
+        playerStatus.setMaxWidth(190);
+        sidebar.getChildren().add(playerStatus);
+
         // 头像
         StackPane avatarPane = new StackPane();
         avatarPane.setPrefSize(96, 96);
@@ -186,23 +195,24 @@ public final class HomePage {
         avatar.setFitHeight(96);
         avatar.setPreserveRatio(true);
         avatarPane.getChildren().add(avatar);
-        VBox.setMargin(avatarPane, new Insets(12, 0, 4, 0));
+        VBox.setMargin(avatarPane, new Insets(6, 0, 4, 0));
         sidebar.getChildren().add(avatarPane);
 
-        // 玩家名输入框（离线模式下可直接编辑）
+        // 玩家名：
+        //   离线 → 可编辑输入框（自己起名）
+        //   正版 → 只读文字（名字由微软账户决定，启动器里不能改）
         playerNameField = new TextField(config.getString("username"));
         playerNameField.setStyle("-fx-font-size: 15px; -fx-font-weight: bold;"
                 + "-fx-alignment: center; -fx-pref-width: 180;");
         playerNameField.setPromptText("输入玩家名");
-        // 回车或失焦时保存名字并刷新头像
         playerNameField.setOnAction(e -> applyPlayerName());
         playerNameField.focusedProperty().addListener((obs, was, now) -> {
             if (!now) applyPlayerName();
         });
-        sidebar.getChildren().add(playerNameField);
-
-        playerStatus.getStyleClass().add("player-status");
-        sidebar.getChildren().add(playerStatus);
+        playerNameReadOnly.getStyleClass().add("muted");
+        playerNameReadOnly.setStyle("-fx-font-size: 15px; -fx-font-weight: bold;"
+                + "-fx-text-fill: " + Theme.TEXT + ";");
+        sidebar.getChildren().addAll(playerNameField, playerNameReadOnly);
 
         Region spacer = new Region();
         VBox.setVgrow(spacer, Priority.ALWAYS);
@@ -281,33 +291,70 @@ public final class HomePage {
         if (name == null || name.isBlank()) name = "Steve";
         String mode = config.getString("auth_mode");
 
-        // 有正版会话就用它，别用离线账户把令牌覆盖掉
-        if (premiumSession != null) {
+        // 正版会话能用就用它，别用离线账户把令牌覆盖掉
+        String premiumName = premiumNameOrNull();
+        boolean premium = premiumName != null;
+
+        if (premium) {
+            name = premiumName;
             try {
-                AccountManager.Account acc = AccountManager.toAccount(premiumSession);
-                account = acc;
-                name = acc.username;
+                account = AccountManager.toAccount(premiumSession);
             } catch (Exception e) {
-                Log.warn("读取正版账户失败: " + e.getMessage());
-                account = AccountManager.offline(name);
+                account = AccountManager.offline(premiumName);
+                account.kind = "正版";
             }
         } else {
             account = AccountManager.offline(name);
             account.kind = mode.isBlank() ? "离线" : mode;
         }
 
-        if (playerNameField != null && !playerNameField.isFocused()) {
+        // ---- 玩家名：正版只读，离线可编辑 ----
+        // 正版名字由微软账户决定，改了也只会和服务端不匹配，所以直接隐藏输入框
+        playerNameField.setVisible(!premium);
+        playerNameField.setManaged(!premium);
+        playerNameReadOnly.setVisible(premium);
+        playerNameReadOnly.setManaged(premium);
+        if (premium) {
+            playerNameReadOnly.setText(name);
+        } else if (!playerNameField.isFocused()) {
             playerNameField.setText(name);
         }
-        // 判断「是否正版」必须看真实会话：离线账户 token 是字符串 "0"（非空），
-        // 配置里 auth_mode 又是「正版」时 isPremium() 会误判
-        if (premiumSession != null) {
-            long leftMin = Math.max(1, AccountManager.remainingMs(premiumSession) / 60000);
-            playerStatus.setText("正版验证（约 " + (leftMin / 60 + 1) + " 小时后自动续期）");
-        } else {
-            playerStatus.setText("离线验证");
-        }
+
+        // ---- 头像上方的状态 ----
+        long leftMs = premium ? AccountManager.remainingMs(premiumSession) : 0;
+        playerStatus.setText(statusText(premium, name, leftMs));
+        playerStatus.setStyle(premium
+                ? "-fx-text-fill: #1b7f3b; -fx-font-size: 11.5px; -fx-font-weight: bold;"
+                : "-fx-text-fill: " + Theme.TEXT_MUTED + "; -fx-font-size: 11.5px;");
         loadAvatar(name);
+    }
+
+    /** 正版会话可读时返回账户名，否则 null（读取失败视为不可用） */
+    private String premiumNameOrNull() {
+        if (premiumSession == null) return null;
+        try {
+            String n = AccountManager.toAccount(premiumSession).username;
+            return n == null || n.isBlank() ? null : n;
+        } catch (Exception e) {
+            Log.warn("读取正版账户失败: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 头像上方的状态文案（抽成静态方法便于测试）。
+     *
+     * @param premium 是否已登录正版
+     * @param name    玩家名
+     * @param leftMs  令牌剩余毫秒（离线时忽略）
+     */
+    static String statusText(boolean premium, String name, long leftMs) {
+        if (!premium) {
+            return "离线模式\n名字可以随便改";
+        }
+        long min = Math.max(0, leftMs / 60000);
+        String left = min >= 60 ? (min / 60) + " 小时" : Math.max(1, min) + " 分钟";
+        return "✅ 已登录正版\n" + name + "\n令牌 " + left + "后自动续期";
     }
 
     /** 把输入框里的名字应用为离线玩家名 */
@@ -397,18 +444,23 @@ public final class HomePage {
 
     // ---------------- 登录 ----------------
 
-    /** 点「离线」按钮：切回离线模式，并把焦点放到名字输入框 */
+    /**
+     * 点「离线」按钮：切回离线模式，名字可以自己填。
+     *
+     * <p>必须把正版会话也清掉，只改 auth_mode 是不够的 ——
+     * 否则 refreshAccount 还会读到 premiumSession，界面依旧显示正版。</p>
+     */
     private void useOfflineName() {
+        premiumSession = null;
+        AccountManager.clearSession();
         config.set("auth_mode", "离线").save();
         refreshAccount();
-        if (playerNameField != null) {
+        if (playerNameField != null && playerNameField.isVisible()) {
             playerNameField.requestFocus();
             playerNameField.selectAll();
         }
         Log.info("已切换为离线模式");
     }
-
-    /**
 
     /**
      * 正版登录。

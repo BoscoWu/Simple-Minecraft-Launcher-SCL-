@@ -7,7 +7,7 @@
 
     <groupId>com.simplemc</groupId>
     <artifactId>simplemc-launcher</artifactId>
-    <version>5.3.28</version>
+    <version>5.3.29</version>
     <packaging>jar</packaging>
 
     <name>Simple MC Launcher</name>
