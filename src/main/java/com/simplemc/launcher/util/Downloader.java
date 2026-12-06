@@ -136,6 +136,12 @@ public final class Downloader {
             Files.createDirectories(dest.getParent());
         }
 
+        // 清掉上次失败/被中断留下的分片目录。
+        // 旧版本只在成功路径清理，用户目录里会残留
+        // 「xxx.exe.parts」这种文件夹（Windows 隐藏 .parts 后缀，
+        // 看起来就是凭空多个文件同名文件夹）。
+        deleteTree(dest.resolveSibling(dest.getFileName() + ".parts"));
+
         // 归一化空 SHA1：Fabric/Quilt 等库常常不带 hash 字段，
         // 传进来的可能是 null 或空字符串，此时应完全跳过校验。
         if (expectedSha1 != null && expectedSha1.isBlank()) {
@@ -255,47 +261,69 @@ public final class Downloader {
         long[] perSeg = new long[segCount];
         Object lock = new Object();
 
-        ExecutorService pool = Executors.newFixedThreadPool(segCount);
-        List<Future<Void>> futures = new ArrayList<>();
         try {
-            for (int i = 0; i < segCount; i++) {
-                final int idx = i;
-                final long start = i * segSize;
-                final long end = (i == segCount - 1) ? total - 1 : (start + segSize - 1);
-                futures.add(pool.submit((Callable<Void>) () -> {
-                    fetchSegment(url, partDir, idx, start, end,
-                            got -> {
-                                synchronized (lock) {
-                                    long delta = got - perSeg[idx];
-                                    perSeg[idx] = got;
-                                    long now = done.addAndGet(delta);
-                                    if (progress != null) progress.onProgress(now, total);
-                                }
-                            });
-                    return null;
-                }));
+            ExecutorService pool = Executors.newFixedThreadPool(segCount);
+            List<Future<Void>> futures = new ArrayList<>();
+            try {
+                for (int i = 0; i < segCount; i++) {
+                    final int idx = i;
+                    final long start = i * segSize;
+                    final long end = (i == segCount - 1) ? total - 1 : (start + segSize - 1);
+                    futures.add(pool.submit((Callable<Void>) () -> {
+                        fetchSegment(url, partDir, idx, start, end,
+                                got -> {
+                                    synchronized (lock) {
+                                        long delta = got - perSeg[idx];
+                                        perSeg[idx] = got;
+                                        long now = done.addAndGet(delta);
+                                        if (progress != null) progress.onProgress(now, total);
+                                    }
+                                });
+                        return null;
+                    }));
+                }
+                for (Future<Void> f : futures) {
+                    f.get();
+                }
+            } finally {
+                pool.shutdownNow();
             }
-            for (Future<Void> f : futures) {
-                f.get();
+
+            // 合并：流式追加，别把每个分片整个读进内存
+            try (RandomAccessFile out = new RandomAccessFile(dest.toFile(), "rw")) {
+                out.setLength(0);
+                byte[] buf = new byte[1 << 20];
+                for (int i = 0; i < segCount; i++) {
+                    Path p = partDir.resolve(i + ".part");
+                    try (java.io.InputStream in = Files.newInputStream(p)) {
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                    }
+                }
             }
         } finally {
-            pool.shutdownNow();
+            // 不管成功还是失败都要清掉分片目录。
+            // 原来只在成功路径删，中途失败（429、断流、用户关窗口）
+            // 就会在用户目录里留下一个 xxx.exe.parts 文件夹，
+            // 而 Windows 默认隐藏 .parts 后缀，看起来像是凭空多了个文件夹。
+            deleteTree(partDir);
         }
+    }
 
-        // 合并
-        try (RandomAccessFile out = new RandomAccessFile(dest.toFile(), "rw")) {
-            out.setLength(0);
-            for (int i = 0; i < segCount; i++) {
-                Path p = partDir.resolve(i + ".part");
-                byte[] buf = Files.readAllBytes(p);
-                out.write(buf);
-            }
+    /** 递归删除（失败不抛异常） */
+    private static void deleteTree(Path dir) {
+        if (dir == null || !Files.exists(dir)) return;
+        try (var s = Files.walk(dir)) {
+            s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception ignored) {
         }
-        // 清理分片
-        for (int i = 0; i < segCount; i++) {
-            Files.deleteIfExists(partDir.resolve(i + ".part"));
-        }
-        Files.deleteIfExists(partDir);
     }
 
     private interface SegProgress {

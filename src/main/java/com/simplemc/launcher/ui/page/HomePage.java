@@ -756,8 +756,17 @@ public final class HomePage {
                 }
                 entries.add(new InstanceEntry(dir, id, display, base));
             }
+            // 应用用户自定义的显示名（记在启动器配置里，不改版本 JSON）
+            List<InstanceEntry> withNames = new ArrayList<>();
+            for (InstanceEntry e : entries) {
+                String custom = com.simplemc.launcher.core.InstanceMeta
+                        .displayName(config, e.dir(), e.id());
+                withNames.add(custom == null ? e
+                        : new InstanceEntry(e.dir(), e.id(), custom, e.base()));
+            }
+            final List<InstanceEntry> finalEntries = withNames;
             Platform.runLater(() -> {
-                if (entries.isEmpty()) {
+                if (finalEntries.isEmpty()) {
                     listBox.getChildren().clear();
                     Label empty = new Label(dir.equals(Constants.MC_DIR)
                             ? "这个文件夹还没有安装版本，请先到「下载」页面安装"
@@ -766,9 +775,50 @@ public final class HomePage {
                     listBox.getChildren().add(empty);
                     return;
                 }
-                renderInstanceList(listBox, entries, keyword);
+                renderInstanceList(listBox, finalEntries, keyword);
             });
         });
+    }
+
+    /**
+     * 打开某个实例自己的设置页（覆盖在内容区上，不跳全局设置）。
+     *
+     * <p>之前这里直接 switchTo("设置")，用户点「实例设置」却跳到启动器
+     * 全局设置里，找不到和这个实例相关的任何东西。</p>
+     */
+    private void openInstanceSettings(java.nio.file.Path dir, String id,
+                                      String base, String display) {
+        InstanceSettingsPage page = new InstanceSettingsPage(
+                window, config, dir, id, base, detectLoaderType(dir, id),
+                () -> {
+                    // 改名 / 收藏 / 删除之后刷新实例列表
+                    showInstancePicker();
+                });
+        window.showOverlay(page.build());
+    }
+
+    /** 从版本 ID 和 JSON 里推断加载器类型 */
+    private static String detectLoaderType(java.nio.file.Path dir, String id) {
+        String low = id.toLowerCase();
+        if (low.startsWith("neoforge") || low.contains("neoforge")) return "NeoForge";
+        if (low.contains("-forge-") || low.startsWith("forge-")) return "Forge";
+        if (low.contains("fabric")) return "Fabric";
+        if (low.contains("quilt")) return "Quilt";
+        try {
+            java.nio.file.Path json = dir.resolve("versions").resolve(id)
+                    .resolve(id + ".json");
+            if (Files.isRegularFile(json)) {
+                var node = com.simplemc.launcher.util.Http.MAPPER
+                        .readTree(Files.readAllBytes(json));
+                String main = node.path("mainClass").asText("").toLowerCase();
+                if (main.contains("neoforge")) return "NeoForge";
+                if (main.contains("bootstraplauncher")) return "Forge";
+                if (main.contains("fabric")) return "Fabric";
+                if (main.contains("quilt")) return "Quilt";
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
     }
 
     /** 一条实例记录：来自哪个目录、版本 ID、显示名、基础版本 */
@@ -845,7 +895,18 @@ public final class HomePage {
             HBox actions = new HBox(4);
             actions.setAlignment(Pos.CENTER_RIGHT);
 
-            Button fav = iconButton("♡", "收藏");
+            // 收藏：直接点星标切换，不必进设置页
+            boolean faved = com.simplemc.launcher.core.InstanceMeta
+                    .isFavorite(config, e.dir(), id);
+            Button fav = iconButton(faved ? "★" : "♡", faved ? "取消收藏" : "收藏");
+            if (faved) {
+                fav.setStyle(fav.getStyle() + "-fx-text-fill: #e6a700;");
+            }
+            fav.setOnAction(ev -> {
+                com.simplemc.launcher.core.InstanceMeta.toggleFavorite(config, e.dir(), id);
+                renderInstanceList(listBox, entries, keyword);
+            });
+
             Button open = iconButton("📂", "打开目录");
             open.setOnAction(ev -> {
                 try {
@@ -857,11 +918,11 @@ public final class HomePage {
             });
             Button del = iconButton("🗑", "删除实例");
             del.setOnAction(ev -> deleteInstance(e.dir(), id, display));
+
+            // 实例设置：打开这个实例自己的设置页（不是启动器全局设置）
             Button cfg = iconButton("⚙", "实例设置");
-            cfg.setOnAction(ev -> {
-                window.closeOverlay();
-                window.switchTo("设置");
-            });
+            cfg.setOnAction(ev -> openInstanceSettings(e.dir(), id, base, display));
+
             actions.getChildren().addAll(fav, open, del, cfg);
 
             item.getChildren().addAll(info, actions);
