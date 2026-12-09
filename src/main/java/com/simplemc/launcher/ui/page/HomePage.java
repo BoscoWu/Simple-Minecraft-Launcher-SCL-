@@ -344,17 +344,10 @@ public final class HomePage {
     /**
      * 头像上方的状态文案（抽成静态方法便于测试）。
      *
-     * @param premium 是否已登录正版
-     * @param name    玩家名
-     * @param leftMs  令牌剩余毫秒（离线时忽略）
+     * <p>只显示一行、居中：已登录 / 离线模式。</p>
      */
     static String statusText(boolean premium, String name, long leftMs) {
-        if (!premium) {
-            return "离线模式\n名字可以随便改";
-        }
-        long min = Math.max(0, leftMs / 60000);
-        String left = min >= 60 ? (min / 60) + " 小时" : Math.max(1, min) + " 分钟";
-        return "✅ 已登录正版\n" + name + "\n令牌 " + left + "后自动续期";
+        return premium ? "已登录" : "离线模式";
     }
 
     /** 把输入框里的名字应用为离线玩家名 */

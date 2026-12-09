@@ -31,6 +31,23 @@ public final class Modrinth {
         public final String display;
         public final String projectType;
         Category(String d, String t) { display = d; projectType = t; }
+
+        /**
+         * 搜索用的 facet 条件。
+         *
+         * <p>数据包特殊：Modrinth 里它的 {@code project_type} 仍然是
+         * {@code mod}，只能靠 {@code categories:datapack} 区分；
+         * 用 {@code project_type:datapack} 会把普通模组也带出来。</p>
+         */
+        public String facetFilter() {
+            if (this == DATAPACK) return "categories:datapack";
+            return projectType == null ? null : "project_type:" + projectType;
+        }
+
+        /** 该分类是否应该带加载器（fabric/forge…）过滤 */
+        public boolean usesLoader() {
+            return this == MOD || this == MODPACK;
+        }
     }
 
     /** 搜索结果条目 */
@@ -90,37 +107,39 @@ public final class Modrinth {
     private static List<Hit> searchOnce(Category category, String query,
                                         String gameVersion, String loader, int limit)
             throws Exception {
-        StringBuilder url = new StringBuilder(API).append("/search?limit=").append(limit);
+        // 按下载量排序（原来是默认的相关度，列表看起来「乱七八糟」）
+        StringBuilder url = new StringBuilder(API)
+                .append("/search?limit=").append(limit)
+                .append("&index=downloads");
 
-        if (category.projectType != null) {
-            String facets = "[[\"project_type:" + category.projectType + "\"]]";
-            url.append("&facets=").append(URLEncoder.encode(facets, StandardCharsets.UTF_8));
+        // ---- facets：按分类分组，同组内 OR、组间 AND ----
+        List<String> groups = new ArrayList<>();
+
+        // 分类过滤。数据包在 Modrinth 里 project_type 是 mod，
+        // 必须用 categories:datapack 才能准确筛出数据包。
+        String filter = category.facetFilter();
+        if (filter != null) {
+            groups.add("[\"" + filter + "\"]");
+        }
+
+        if (gameVersion != null && !gameVersion.isBlank()) {
+            groups.add("[\"versions:" + gameVersion + "\"]");
+        }
+        // 加载器只对模组 / 整合包有意义：
+        // 光影包、资源包、数据包挂 fabric 之类的分类会直接搜不到东西
+        if (loader != null && !loader.isBlank() && category.usesLoader()) {
+            groups.add("[\"categories:" + loader.toLowerCase() + "\"]");
+        }
+        if (!groups.isEmpty()) {
+            url.append("&facets=")
+                    .append(URLEncoder.encode("[" + String.join(",", groups) + "]",
+                            StandardCharsets.UTF_8));
         }
 
         if (query != null && !query.isBlank()) {
             url.append("&query=").append(URLEncoder.encode(query.trim(), StandardCharsets.UTF_8));
         } else if (category == Category.WORLD) {
             url.append("&query=").append(URLEncoder.encode("world", StandardCharsets.UTF_8));
-        }
-
-        List<String> extraFacets = new ArrayList<>();
-        if (gameVersion != null && !gameVersion.isBlank()) {
-            extraFacets.add("[\"versions:" + gameVersion + "\"]");
-        }
-        if (loader != null && !loader.isBlank()) {
-            extraFacets.add("[\"categories:" + loader.toLowerCase() + "\"]");
-        }
-        if (!extraFacets.isEmpty() && category.projectType != null) {
-            String facets = "[[\"project_type:" + category.projectType + "\"],"
-                    + String.join(",", extraFacets) + "]";
-            // 重建 URL 里的 facets
-            String head = url.substring(0, url.indexOf("&facets="));
-            String tail = url.substring(url.indexOf("&facets="));
-            int amp = tail.indexOf('&', 1);
-            tail = amp > 0 ? tail.substring(amp) : "";
-            url = new StringBuilder(head)
-                    .append("&facets=").append(URLEncoder.encode(facets, StandardCharsets.UTF_8))
-                    .append(tail);
         }
 
         JsonNode resp = Http.fetchJson(url.toString(), Duration.ofSeconds(25), null);
