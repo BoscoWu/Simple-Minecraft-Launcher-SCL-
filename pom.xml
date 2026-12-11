@@ -7,17 +7,17 @@
 
     <groupId>com.simplemc</groupId>
     <artifactId>simplemc-launcher</artifactId>
-    <version>5.3.30</version>
+    <version>5.3.31</version>
     <packaging>jar</packaging>
 
     <name>Simple MC Launcher</name>
     <description>极简 MC 启动器 - JavaFX 版</description>
 
     <properties>
-        <maven.compiler.source>21</maven.compiler.source>
-        <maven.compiler.target>21</maven.compiler.target>
+        <maven.compiler.source>17</maven.compiler.source>
+        <maven.compiler.target>17</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <javafx.version>21.0.4</javafx.version>
+        <javafx.version>17.0.21</javafx.version>
         <main.class>com.simplemc.launcher.LauncherApp</main.class>
     </properties>
 
@@ -86,7 +86,7 @@
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.13.0</version>
                 <configuration>
-                    <release>21</release>
+                    <release>17</release>
                     <encoding>UTF-8</encoding>
                 </configuration>
             </plugin>

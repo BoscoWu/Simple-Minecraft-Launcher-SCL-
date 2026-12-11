@@ -19,7 +19,9 @@ jobs:
         include:
           - os: windows-latest
             artifact: windows
-          - os: macos-latest
+          # macOS 用 Intel 机器构建：macos-latest 现在是 arm64，
+          # 而 10.15 这类旧系统基本都是 x86_64，必须构建 x86_64 才能跑
+          - os: macos-13
             artifact: macos
           - os: ubuntu-latest
             artifact: linux
@@ -28,11 +30,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      # JDK 17：JDK 21 要求 macOS 11+，10.15 只能用 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
           cache: maven
 
       # ---------- Windows：单文件 exe（不用安装程序）----------
@@ -111,7 +114,10 @@ jobs:
             | macOS | `SimpleMCLauncher-*-macos.dmg` | 打开后拖进 Applications |
             | Linux | `SimpleMCLauncher-*-linux.deb` | `sudo dpkg -i` |
 
-            **已内置 Java 21 运行时，无需另外安装 Java。**
+            **已内置 Java 17 运行时，无需另外安装 Java。**
+
+            macOS 包为 **Intel (x86_64)** 构建，支持 **macOS 10.14 及以上**
+            （Apple Silicon 机器可通过 Rosetta 运行）。
 
             ### Windows（推荐）
 
@@ -133,6 +139,9 @@ jobs:
 
             打开 `.dmg`，把 `SimpleMCLauncher` 拖进 Applications。
             首次打开若提示「无法验证开发者」，右键点击 → 打开。
+
+            需要在 **macOS 10.14 及以上**运行（内置 Java 17 运行时）。
+            包为 Intel (x86_64)；Apple Silicon 会自动通过 Rosetta 转译。
 
             数据目录：`~/Library/Application Support/SimpleMCLauncher/pyLauncher`
 

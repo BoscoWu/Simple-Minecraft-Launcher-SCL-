@@ -52,10 +52,22 @@ for jar in target/dependency/*.jar; do
 done
 echo "    jar: $(ls -1 "$INPUT" | wc -l) 个"
 
-# 运行时模块：缺 java.net.http 会没有网络，缺 jdk.crypto.ec 会 TLS 失败
-MODULES="java.base,java.desktop,java.net.http,java.logging,java.management"
-MODULES="$MODULES,java.naming,java.prefs,java.xml,jdk.crypto.ec"
-MODULES="$MODULES,jdk.crypto.cryptoki,jdk.charsets,jdk.jfr,jdk.unsupported"
+# 运行时模块：缺 java.net.http 会没有网络，缺 EC 支持会 TLS 失败。
+# JDK 17 与 21 的模块集合不同（如 jdk.crypto.ec 在较新版本已并入
+# java.base），下面按当前 JDK 实际支持的模块过滤，避免 jlink 报错。
+WANTED="java.base,java.desktop,java.net.http,java.logging,java.management"
+WANTED="$WANTED,java.naming,java.prefs,java.xml,jdk.crypto.ec"
+WANTED="$WANTED,jdk.crypto.cryptoki,jdk.charsets,jdk.jfr,jdk.unsupported"
+AVAILABLE="$(java --list-modules | sed 's/@.*//' | tr -d '\r')"
+MODULES=""
+IFS=',' read -ra _arr <<< "$WANTED"
+for m in "${_arr[@]}"; do
+    if echo "$AVAILABLE" | grep -qx "$m"; then
+        MODULES="${MODULES:+$MODULES,}$m"
+    else
+        echo "    跳过不存在的模块: $m"
+    fi
+done
 ADD_MODULES="$MODULES,javafx.controls,javafx.graphics,javafx.base"
 
 OS="$(uname -s)"

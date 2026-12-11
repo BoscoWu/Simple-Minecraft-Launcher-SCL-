@@ -69,7 +69,10 @@ if (-not (Test-Path $jlink)) { throw "找不到 jlink: $jlink" }
 #   2. 跑 Minecraft：java.compiler、java.sql 等
 #      （用 jdeps 分析 1.21.1 游戏 jar 得出的依赖）
 # 少任何一个，用户没装 Java 时游戏就起不来。
-$modules = @(
+# 需要的模块。JDK 17 和 21 的模块集合略有差异（例如 jdk.crypto.ec
+# 在较新版本里已经并入 java.base），所以下面会按当前 JDK 实际支持的
+# 模块过滤一遍 —— 否则 jlink 会因为「找不到模块」直接失败。
+$wantedModules = @(
     # 启动器
     "java.base", "java.desktop", "java.net.http", "java.logging",
     "java.management", "java.naming", "java.prefs", "java.xml",
@@ -78,7 +81,18 @@ $modules = @(
     # Minecraft 需要但上面没有的
     "java.compiler", "java.sql", "java.instrument", "jdk.zipfs",
     "jdk.management", "java.security.jgss"
-) -join ","
+)
+
+# 按当前 JDK 实际支持的模块过滤（JDK 17 与 21 的模块集合不同）
+$javaExe = Join-Path $env:JAVA_HOME "bin\java.exe"
+$available = (& $javaExe --list-modules 2>$null) |
+    ForEach-Object { ($_ -split '@')[0].Trim() }
+$modules = @()
+foreach ($m in $wantedModules) {
+    if ($available -contains $m) { $modules += $m }
+    else { Write-Host "    跳过不存在的模块: $m" }
+}
+$modules = ($modules -join ",")
 
 & $jlink --add-modules $modules --output $jreDir `
     --strip-debug --no-header-files --no-man-pages --compress=zip-9
