@@ -21,7 +21,7 @@ jobs:
             artifact: windows
           # macOS 用 Intel 机器构建：macos-latest 现在是 arm64，
           # 而 10.15 这类旧系统基本都是 x86_64，必须构建 x86_64 才能跑
-          - os: macos-13
+          - os: macos-15-intel
             artifact: macos
           - os: ubuntu-latest
             artifact: linux
