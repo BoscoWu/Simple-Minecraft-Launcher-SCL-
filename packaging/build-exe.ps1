@@ -94,9 +94,22 @@ foreach ($m in $wantedModules) {
 }
 $modules = ($modules -join ",")
 
-& $jlink --add-modules $modules --output $jreDir `
-    --strip-debug --no-header-files --no-man-pages --compress=zip-9
-if ($LASTEXITCODE -ne 0) { throw "jlink 失败" }
+# --compress=zip-9 是 JDK 21 才支持的写法，JDK 17 只认 --compress=2。
+# 先按新写法试，失败再退回旧写法（CI 用 JDK 17，本地可能用 21）。
+$jlinkArgs = @(
+    "--add-modules", $modules,
+    "--output", $jreDir,
+    "--strip-debug", "--no-header-files", "--no-man-pages",
+    "--compress=zip-9"
+)
+& $jlink @jlinkArgs
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "    zip-9 压缩不支持，改用 --compress=2（JDK 17）"
+    if (Test-Path $jreDir) { Remove-Item -Recurse -Force $jreDir }
+    & $jlink --add-modules $modules --output $jreDir `
+        --strip-debug --no-header-files --no-man-pages --compress=2
+    if ($LASTEXITCODE -ne 0) { throw "jlink 失败" }
+}
 
 $jreSize = (Get-ChildItem $jreDir -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("    JRE: {0:N1} MB" -f ($jreSize / 1MB))
