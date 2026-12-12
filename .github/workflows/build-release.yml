@@ -56,6 +56,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y fakeroot
 
+      # macOS runner 磁盘很紧张：app 里带完整运行时，压缩 dmg 前先腾点空间
+      - name: Free disk space (macOS)
+        if: matrix.artifact == 'macos'
+        shell: bash
+        run: |
+          df -h /
+          sudo rm -rf /Users/runner/Library/Caches/pip || true
+          sudo rm -rf /Users/runner/.gradle || true
+          rm -rf target/py-wheels || true
+
       - name: Build native package (macOS/Linux)
         if: matrix.os != 'windows-latest'
         shell: bash

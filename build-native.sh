@@ -154,17 +154,17 @@ case "$OS" in
         # 必须放一个指向 /Applications 的符号链接，用户才能「把 app 拖进
         # 应用程序文件夹」。之前直接 -srcfolder 只有 app 本身，
         # 打开 dmg 就是一个孤零零的 app，没地方拖。
-        STAGE="$WORK/dmg"
-        rm -rf "$STAGE"
-        mkdir -p "$STAGE"
-        cp -R "$APP" "$STAGE/"
-        ln -s /Applications "$STAGE/Applications"
-        echo "    内容：$(ls -1 "$STAGE" | tr '\n' ' ')"
+        # 注意：直接在原目录里加链接，不要 cp -R 复制整个 app ——
+        # 那个 app 里带完整运行时，复制一份会让 CI 磁盘爆掉
+        # （实测报 "hdiutil: create failed - No space left on device"）。
+        rm -f "$APP_OUT/Applications"
+        ln -s /Applications "$APP_OUT/Applications"
+        echo "    内容：$(ls -1 "$APP_OUT" | tr '\n' ' ')"
 
         echo "==> hdiutil 压 dmg"
         TARGET="$OUT/$APP_NAME-$APP_VERSION-macos.dmg"
         rm -f "$TARGET"
-        hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$STAGE" \
+        hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$APP_OUT" \
             -ov -format UDZO "$TARGET" >/dev/null
 
         [ -f "$TARGET" ] || { echo "ERROR: 未生成 dmg"; exit 1; }
