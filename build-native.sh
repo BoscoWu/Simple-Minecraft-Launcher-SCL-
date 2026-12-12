@@ -97,7 +97,6 @@ COMMON_ARGS=(
     --java-options "-XX:+UseSerialGC"
     --vendor "BoscoWu"
     --description "极简 MC 启动器 / Simple MC Launcher"
-    --dest "$OUT"
 )
 
 case "$OS" in
@@ -107,17 +106,38 @@ case "$OS" in
         ;;
 
     Darwin)
-        echo "==> jpackage dmg"
-        jpackage --type dmg "${COMMON_ARGS[@]}" \
+        echo "==> jpackage app-image"
+        # 先出 .app 再自己压 dmg：这样能在打包前改 Info.plist 的最低系统版本。
+        # JDK 17.0.10 之后的 macOS 构建都按 macOS 11 编译，
+        # 10.15 会直接报「不兼容」；CI 里 mac 任务固定用 17.0.9（minos 10.12）。
+        APP_OUT="$WORK/app"
+        rm -rf "$APP_OUT"
+        mkdir -p "$APP_OUT"
+        jpackage --type app-image "${COMMON_ARGS[@]}" \
+            --dest "$APP_OUT" \
             --icon src/main/resources/icon.icns \
             --mac-package-name "$DISPLAY_NAME" \
             --mac-package-identifier "com.boscowu.simplemclauncher"
 
-        DMG=$(ls "$OUT"/*.dmg 2>/dev/null | head -1)
-        [ -n "$DMG" ] || { echo "ERROR: 未生成 dmg"; exit 1; }
-        # 统一命名成带版本号的
+        APP="$APP_OUT/$APP_NAME.app"
+        [ -d "$APP" ] || { echo "ERROR: 未生成 app"; exit 1; }
+
+        PLIST="$APP/Contents/Info.plist"
+        if [ -f "$PLIST" ]; then
+            /usr/libexec/PlistBuddy -c "Delete :LSMinimumSystemVersion" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 10.12" "$PLIST" \
+                || echo "    警告：写入 LSMinimumSystemVersion 失败"
+            echo "    LSMinimumSystemVersion = $(/usr/libexec/PlistBuddy -c \
+                'Print :LSMinimumSystemVersion' "$PLIST" 2>/dev/null)"
+        fi
+
+        echo "==> hdiutil 压 dmg"
         TARGET="$OUT/$APP_NAME-$APP_VERSION-macos.dmg"
-        [ "$DMG" = "$TARGET" ] || mv "$DMG" "$TARGET"
+        rm -f "$TARGET"
+        hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$APP_OUT" \
+            -ov -format UDZO "$TARGET" >/dev/null
+
+        [ -f "$TARGET" ] || { echo "ERROR: 未生成 dmg"; exit 1; }
         echo ""
         echo "==> 产物：$TARGET"
         ;;
@@ -125,6 +145,7 @@ case "$OS" in
     Linux)
         echo "==> jpackage deb"
         jpackage --type deb "${COMMON_ARGS[@]}" \
+            --dest "$OUT" \
             --icon src/main/resources/icon.png \
             --linux-shortcut \
             --linux-menu-group "Game" \

@@ -19,23 +19,28 @@ jobs:
         include:
           - os: windows-latest
             artifact: windows
+            jdk: '17'
           # macOS 用 Intel 机器构建：macos-latest 现在是 arm64，
-          # 而 10.15 这类旧系统基本都是 x86_64，必须构建 x86_64 才能跑
+          # 而 10.15 这类旧系统基本都是 x86_64，必须构建 x86_64 才能跑。
+          # JDK 固定 17.0.9：17.0.10 之后的 macOS 构建按 macOS 11 编译，
+          # 在 10.15 上会直接报「不兼容」（minos 实测：17.0.9=10.12，
+          # 17.0.21=11.0）。
           - os: macos-15-intel
             artifact: macos
+            jdk: '17.0.9'
           - os: ubuntu-latest
             artifact: linux
+            jdk: '17'
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # JDK 17：JDK 21 要求 macOS 11+，10.15 只能用 17
-      - name: Set up JDK 17
+      - name: Set up JDK ${{ matrix.jdk }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ matrix.jdk }}
           cache: maven
 
       # ---------- Windows：单文件 exe（不用安装程序）----------
