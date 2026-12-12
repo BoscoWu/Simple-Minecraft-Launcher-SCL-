@@ -131,6 +131,24 @@ case "$OS" in
                 'Print :LSMinimumSystemVersion' "$PLIST" 2>/dev/null)"
         fi
 
+        # 改过 Info.plist 之后必须重新签名！
+        # jpackage 会给 .app 打一个 ad-hoc 签名，plist 一变签名就失效，
+        # Gatekeeper 会直接报「已损坏，无法打开。您应该推出磁盘映像」。
+        echo "==> 重新签名（ad-hoc）"
+        if command -v codesign >/dev/null 2>&1; then
+            codesign --force --deep --sign - "$APP/Contents/runtime" 2>/dev/null \
+                || echo "    警告：运行时签名失败"
+            codesign --force --deep --sign - "$APP" 2>/dev/null \
+                || echo "    警告：app 签名失败"
+            if codesign --verify --deep --strict "$APP" 2>/dev/null; then
+                echo "    签名校验通过"
+            else
+                echo "    警告：签名校验未通过（用户首次打开可能需要右键→打开）"
+            fi
+        else
+            echo "    警告：没有 codesign，跳过"
+        fi
+
         # 校验包内 JVM 的最低系统版本：JDK 17.0.10 之后都是 11.0，
         # 那样在 10.15 上会直接报「不兼容」。这里打印出来，便于确认。
         echo "==> 校验运行时 minos（需要 <= 10.15）"

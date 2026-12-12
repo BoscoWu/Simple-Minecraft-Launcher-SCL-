@@ -152,11 +152,21 @@ jobs:
 
             ### macOS
 
-            打开 `.dmg`，把 `SimpleMCLauncher` 拖进 Applications。
-            首次打开若提示「无法验证开发者」，右键点击 → 打开。
+            打开 `.dmg`，把 `SimpleMCLauncher` 拖到右侧的 `Applications` 上。
+            首次打开若提示「无法验证开发者」，**右键点击图标 → 打开** → 再点「打开」。
 
             需要在 **macOS 10.14 及以上**运行（内置 Java 17 运行时）。
             包为 Intel (x86_64)；Apple Silicon 会自动通过 Rosetta 转译。
+
+            > 如果提示「**已损坏，无法打开，您应该推出磁盘映像**」，
+            > 那是下载后被加上了隔离标记（不是文件真的坏了）。在终端执行：
+            >
+            > ```bash
+            > xattr -dr com.apple.quarantine /Applications/SimpleMCLauncher.app
+            > open /Applications/SimpleMCLauncher.app
+            > ```
+            >
+            > 之后再双击就能正常打开。
 
             数据目录：`~/Library/Application Support/SimpleMCLauncher/pyLauncher`
 
