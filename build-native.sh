@@ -150,10 +150,21 @@ case "$OS" in
             echo "    警告：没找到 libjvm.dylib"
         fi
 
+        echo "==> 制作 dmg 内容（app + Applications 快捷方式）"
+        # 必须放一个指向 /Applications 的符号链接，用户才能「把 app 拖进
+        # 应用程序文件夹」。之前直接 -srcfolder 只有 app 本身，
+        # 打开 dmg 就是一个孤零零的 app，没地方拖。
+        STAGE="$WORK/dmg"
+        rm -rf "$STAGE"
+        mkdir -p "$STAGE"
+        cp -R "$APP" "$STAGE/"
+        ln -s /Applications "$STAGE/Applications"
+        echo "    内容：$(ls -1 "$STAGE" | tr '\n' ' ')"
+
         echo "==> hdiutil 压 dmg"
         TARGET="$OUT/$APP_NAME-$APP_VERSION-macos.dmg"
         rm -f "$TARGET"
-        hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$APP_OUT" \
+        hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$STAGE" \
             -ov -format UDZO "$TARGET" >/dev/null
 
         [ -f "$TARGET" ] || { echo "ERROR: 未生成 dmg"; exit 1; }
