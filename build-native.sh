@@ -131,6 +131,26 @@ case "$OS" in
                 'Print :LSMinimumSystemVersion' "$PLIST" 2>/dev/null)"
         fi
 
+        # 校验包内 JVM 的最低系统版本：JDK 17.0.10 之后都是 11.0，
+        # 那样在 10.15 上会直接报「不兼容」。这里打印出来，便于确认。
+        echo "==> 校验运行时 minos（需要 <= 10.15）"
+        JVM_DYLIB="$(find "$APP" -name libjvm.dylib | head -1)"
+        if [ -n "$JVM_DYLIB" ]; then
+            otool -l "$JVM_DYLIB" | grep -A3 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" \
+                | grep -E "minos|version" | head -3 || true
+            MINOS="$(otool -l "$JVM_DYLIB" | awk '/minos/{print $2; exit}')"
+            echo "    libjvm minos = ${MINOS:-未知}"
+            case "$MINOS" in
+                1[1-9].*|2[0-9].*)
+                    echo "ERROR: 运行时要求 macOS $MINOS，10.15 跑不了。"
+                    echo "       请把 CI 的 macOS JDK 固定在 17.0.9。"
+                    exit 1
+                    ;;
+            esac
+        else
+            echo "    警告：没找到 libjvm.dylib"
+        fi
+
         echo "==> hdiutil 压 dmg"
         TARGET="$OUT/$APP_NAME-$APP_VERSION-macos.dmg"
         rm -f "$TARGET"
