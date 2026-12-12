@@ -35,6 +35,17 @@ INPUT="$WORK/input"
 rm -rf "$WORK"
 mkdir -p "$INPUT" "$OUT"
 
+# 先把 minecraft-launcher-lib 等 Python 依赖打包进 resources，
+# 用户就不用联网 pip install（首次下载慢的主要原因）
+echo "==> 准备内置 Python 依赖"
+if command -v python3 >/dev/null 2>&1; then
+    python3 packaging/vendor-py.py || echo "    跳过（可选步骤）"
+elif command -v python >/dev/null 2>&1; then
+    python packaging/vendor-py.py || echo "    跳过（可选步骤）"
+else
+    echo "    未找到 python，跳过内置依赖"
+fi
+
 echo "==> Maven package"
 ./mvnw -q -B -DskipTests package
 

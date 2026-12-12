@@ -150,7 +150,7 @@ public final class PyBridge {
 
     private static PingResult probe(String exe) {
         try {
-            Process p = new ProcessBuilder(exe, "-E", scriptPath.toString())
+            Process p = new ProcessBuilder(withVendor(exe, scriptPath.toString()))
                     .redirectErrorStream(false)
                     .start();
             final StringBuilder outBuf = new StringBuilder();
@@ -187,7 +187,7 @@ public final class PyBridge {
         if (pythonExe == null || scriptPath == null) return null;
         Process p = null;
         try {
-            p = new ProcessBuilder(pythonExe, "-E", scriptPath.toString()).start();
+            p = new ProcessBuilder(withVendor(pythonExe, scriptPath.toString())).start();
 
             // 关键：大请求（几百 KB）会超过管道缓冲区大小，
             // 如果先写 stdin 再读 stdout，两边都在等对方，就会死锁。
@@ -269,6 +269,20 @@ public final class PyBridge {
         return null;
     }
 
+    /**
+     * 拼出「python 可执行文件 + -E + 脚本 + 内置依赖目录」的参数。
+     *
+     * <p>`-E` 会忽略所有环境变量（包括 PYTHONPATH），所以不能靠环境变量
+     * 注入依赖目录，只能作为脚本参数传进去，由脚本自己插到 sys.path。</p>
+     */
+    public static String[] withVendor(String exe, String script) {
+        String vendor = vendorDir();
+        if (vendor == null) {
+            return new String[]{exe, "-E", script};
+        }
+        return new String[]{exe, "-E", script, vendor};
+    }
+
     /** 把 resources 里的 Python 脚本释放到临时目录 */
     private static Path extractScript() {
         try (InputStream in = PyBridge.class.getResourceAsStream("/py/scl_helper.py")) {
@@ -280,6 +294,78 @@ public final class PyBridge {
             return target;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    // ---------------- 内置 Python 依赖 ----------------
+
+    private static volatile String vendorDir;
+
+    /**
+     * 内置依赖目录（minecraft-launcher-lib / requests 等）。
+     *
+     * <p>打好的包里带一份纯 Python 依赖，解压到
+     * {@code DATA_DIR/py/vendor}，启动 Python 时作为第一个参数传进去
+     * （脚本里插到 sys.path），这样用户不需要联网 pip install ——
+     * 那是首次下载慢的主要原因。</p>
+     *
+     * @return 目录路径；包在没有内置依赖时返回 null
+     */
+    public static String vendorDir() {
+        if (vendorDir != null) return vendorDir.isEmpty() ? null : vendorDir;
+        synchronized (PyBridge.class) {
+            if (vendorDir != null) return vendorDir.isEmpty() ? null : vendorDir;
+            try (InputStream in = PyBridge.class.getResourceAsStream("/py/vendor.zip")) {
+                if (in == null) {
+                    vendorDir = "";
+                    return null;
+                }
+                Path dir = Constants.DATA_DIR.resolve("py").resolve("vendor");
+                Path stamp = dir.resolve(".version");
+                String want = String.valueOf(in.available());
+                boolean ok = Files.isDirectory(dir)
+                        && Files.isRegularFile(stamp)
+                        && want.equals(Files.readString(stamp).trim());
+                if (!ok) {
+                    deleteTree(dir);
+                    Files.createDirectories(dir);
+                    byte[] zip = in.readAllBytes();
+                    try (java.util.zip.ZipInputStream zin = new java.util.zip.ZipInputStream(
+                            new java.io.ByteArrayInputStream(zip))) {
+                        java.util.zip.ZipEntry e;
+                        while ((e = zin.getNextEntry()) != null) {
+                            Path out = dir.resolve(e.getName()).normalize();
+                            if (!out.startsWith(dir)) continue;   // 防目录穿越
+                            if (e.isDirectory()) {
+                                Files.createDirectories(out);
+                            } else {
+                                Files.createDirectories(out.getParent());
+                                Files.write(out, zin.readAllBytes());
+                            }
+                        }
+                    }
+                    Files.writeString(stamp, want);
+                    Log.info("已释放内置 Python 依赖: " + dir);
+                }
+                vendorDir = dir.toString();
+            } catch (Exception e) {
+                Log.warn("释放内置 Python 依赖失败: " + e.getMessage());
+                vendorDir = "";
+            }
+        }
+        return vendorDir.isEmpty() ? null : vendorDir;
+    }
+
+    private static void deleteTree(Path dir) {
+        if (dir == null || !Files.exists(dir)) return;
+        try (var s = Files.walk(dir)) {
+            s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception ignored) {
         }
     }
 }

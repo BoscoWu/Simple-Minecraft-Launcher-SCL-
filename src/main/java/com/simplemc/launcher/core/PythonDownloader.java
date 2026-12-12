@@ -182,8 +182,12 @@ public final class PythonDownloader {
                     mllOk = false;
                     return false;
                 }
-                Process p = new ProcessBuilder(exe, "-c",
-                        "import minecraft_launcher_lib; print('OK')")
+                // 优先用内置依赖：把 vendor 目录塞进 sys.path 再 import
+                String vendor = com.simplemc.launcher.util.PyBridge.vendorDir();
+                String probe = (vendor == null ? "" : "import sys; sys.path.insert(0, "
+                        + "r'" + vendor.replace("'", "''") + "'); ")
+                        + "import minecraft_launcher_lib; print('OK')";
+                Process p = new ProcessBuilder(exe, "-E", "-c", probe)
                         .redirectErrorStream(true).start();
                 String out = new String(p.getInputStream().readAllBytes(),
                         StandardCharsets.UTF_8);
@@ -229,7 +233,7 @@ public final class PythonDownloader {
             Log.info("[下载] 加载器版本: " + request.path("loader_version").asText());
         }
 
-        ProcessBuilder pb = new ProcessBuilder(exe, "-E", script.toString());
+        ProcessBuilder pb = new ProcessBuilder(com.simplemc.launcher.util.PyBridge.withVendor(exe, script.toString()));
         pb.redirectErrorStream(false);
         pb.environment().put("PYTHONIOENCODING", "utf-8");
         pb.environment().put("PYTHONUTF8", "1");

@@ -45,6 +45,31 @@ New-Item -ItemType Directory -Force -Path $payloadDir, $appDir, $outDir | Out-Nu
 # jreDir 不能预建，jlink 要求输出目录不存在
 
 # ---------- 1. 构建 jar ----------
+# 先把 minecraft-launcher-lib 等 Python 依赖打包进 resources，
+# 用户就不用联网 pip install（那是首次下载慢的主要原因）。
+Write-Host "==> 准备内置 Python 依赖"
+$pyExe = $null
+foreach ($cand in @("python", "python3", "py")) {
+    $cmd = Get-Command $cand -ErrorAction SilentlyContinue
+    if (-not $cmd) { continue }
+    # 必须自带 pip，否则没法下载 wheel（msys64 里的 python 就没有）
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $cmd.Source -c "import pip" *> $null
+    $hasPip = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prev
+    if ($hasPip) { $pyExe = $cmd.Source; break }
+}
+if ($pyExe) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $pyExe (Join-Path $proj "packaging\vendor-py.py")
+    $ErrorActionPreference = $prev
+    Write-Host "    内置依赖处理结束"
+} else {
+    Write-Host "    未找到带 pip 的 python，跳过内置依赖（运行时仍会自动安装）"
+}
+
 Write-Host "==> Maven package"
 & cmd /c "mvnw.cmd -q -B -DskipTests package 2>&1" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Maven 构建失败" }

@@ -42,6 +42,16 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     except Exception:
         pass
 
+# 内置依赖目录（minecraft-launcher-lib / requests 等，由启动器释放出来）。
+# 启动器用 python -E 调用（-E 会忽略 PYTHONPATH），所以目录是作为
+# 第二个参数传进来的，这里手动插到 sys.path 最前面。
+# 这样用户机器上不需要 pip install，首次下载也不会卡在装包上。
+if len(sys.argv) > 1:
+    _vendor = sys.argv[1]
+    if os.path.isdir(_vendor):
+        sys.path.insert(0, _vendor)
+        os.environ.setdefault("SCL_VENDOR_DIR", _vendor)
+
 BMCLAPI = "https://bmclapi2.bangbang93.com"
 
 # 可用的国内镜像，按优选顺序。两个 BMCLAPI 端点互为备份，

@@ -48,11 +48,10 @@ public final class MainWindow {
     public void show() {
         root.setStyle("-fx-background-color: " + Theme.BG + ";");
 
-        // macOS 用系统原生的标题栏：这样红黄绿三个点是系统画的，
-        // 行为和外观都跟其它 Mac 应用一致（原生圆角、阴影也一并有了）。
-        // 代价是窗口顶部会多一条系统标题栏，和我们的蓝色导航条不完全统一 ——
-        // 这是刻意的取舍。
-        final boolean nativeChrome = Constants.useNativeTitleBar();
+        // macOS 也自绘标题栏：红黄绿三个点画在蓝色导航条里
+        // （见 buildTrafficLights），尺寸/配色/行为对齐系统红绿灯。
+        // 这样整条顶栏是统一的，不会「系统一条 + 我们一条」。
+        final boolean nativeChrome = false;
 
         BorderPane shell = new BorderPane();
         shell.setTop(buildTitleBar());
@@ -65,10 +64,11 @@ public final class MainWindow {
                 .encodeToString(Theme.CSS.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
         // 圆角处理：
-        //   Windows 11  → DWM 原生圆角（下面 applyWindowCorners 里设置）
-        //   Windows 10  → 保持直角（Theme.ROUNDED 为 false）
-        //   Linux       → 场景填充透明 + 把内容裁成圆角
-        //   macOS       → 系统标题栏自带圆角和阴影，不用自己画
+        //   Windows 11 → DWM 原生圆角（由 applyWindowCorners 设置）
+        //   Windows 10 → 保持直角（Theme.ROUNDED 为 false）
+        //   Linux      → 必须用 StageStyle.TRANSPARENT，否则窗口没有 alpha 通道，
+        //                圆角外面会变成不透明的直角（这是之前 Linux 没圆角的原因）
+        //   macOS      → 无边框后同样自己裁圆角
         //
         // 场景必须填透明：否则 JavaFX 的纯色背景会画满整个窗口矩形，
         // 圆角外面那圈就变成不透明的直角，把圆角盖掉。
@@ -83,8 +83,11 @@ public final class MainWindow {
         // 全窗口拖拽导入整合包
         setupGlobalDragDrop(scene);
 
-        // 有原生标题栏时不要用 UNDECORATED，否则系统的三个点就没了
-        if (!nativeChrome) {
+        // 无边框窗口：Linux 用 TRANSPARENT 才有透明通道（否则圆角失效），
+        // 其它平台用 UNDECORATED 即可。
+        if (Constants.isLinux() && Theme.ROUNDED) {
+            stage.initStyle(StageStyle.TRANSPARENT);
+        } else {
             stage.initStyle(StageStyle.UNDECORATED);
         }
         stage.setScene(scene);
@@ -281,13 +284,9 @@ public final class MainWindow {
             }
         } catch (Exception ignored) {}
 
-        // 有原生标题栏时，窗口标题已经在系统栏上显示了，
-        // 这里再写一遍「Simple MC」就重复了，只在自绘标题栏时显示。
-        if (!nativeChrome) {
-            Label title = new Label("Simple MC");
-            title.getStyleClass().add("titlebar-label");
-            bar.getChildren().add(title);
-        }
+        Label title = new Label("Simple MC");
+        title.getStyleClass().add("titlebar-label");
+        bar.getChildren().add(title);
 
         // 导航
         navBox.setAlignment(Pos.CENTER_LEFT);
@@ -303,8 +302,13 @@ public final class MainWindow {
         statusLabel.setPadding(new Insets(0, 12, 0, 0));
         bar.getChildren().add(statusLabel);
 
-        // 窗口按钮只在自己画标题栏时加上
-        if (!nativeChrome) {
+        // 窗口按钮
+        if (Constants.isMac()) {
+            // macOS：左侧画红黄绿三个点（位置、配色、行为对齐系统红绿灯），
+            // 图标和标题因此要往右挪出空间。
+            bar.getChildren().add(0, buildTrafficLights());
+            bar.setPadding(new Insets(0, 0, 0, 0));
+        } else {
             Button min = new Button("—");
             min.getStyleClass().addAll("win-btn");
             min.setOnAction(e -> stage.setIconified(true));
@@ -319,8 +323,26 @@ public final class MainWindow {
 
             bar.getChildren().addAll(min, max, close);
 
-            // 自己拖动窗口（有原生标题栏时交给系统处理，
-            // 否则会和系统的拖动打架）
+            // 自己拖动窗口
+            bar.setOnMousePressed(e -> {
+                dragOffsetX = e.getScreenX() - stage.getX();
+                dragOffsetY = e.getScreenY() - stage.getY();
+            });
+            bar.setOnMouseDragged(e -> {
+                if (!stage.isMaximized()) {
+                    stage.setX(e.getScreenX() - dragOffsetX);
+                    stage.setY(e.getScreenY() - dragOffsetY);
+                }
+            });
+            bar.setOnMouseClicked(e -> {
+                if (e.getClickCount() == 2) {
+                    stage.setMaximized(!stage.isMaximized());
+                }
+            });
+        }
+
+        // macOS 也要能拖窗口（三个点本身不参与拖动）
+        if (Constants.isMac()) {
             bar.setOnMousePressed(e -> {
                 dragOffsetX = e.getScreenX() - stage.getX();
                 dragOffsetY = e.getScreenY() - stage.getY();
@@ -339,6 +361,62 @@ public final class MainWindow {
         }
 
         return bar;
+    }
+
+    /**
+     * macOS 的三颗「红绿灯」。
+     *
+     * <p>JavaFX 的无边框窗口拿不到系统原生的 NSWindow 按钮，
+     * 所以这里按系统尺寸/配色/间距画出来，行为一致：</p>
+     * <ul>
+     *   <li>红：关闭</li>
+     *   <li>黄：最小化</li>
+     *   <li>绿：最大化 / 还原</li>
+     * </ul>
+     */
+    private HBox buildTrafficLights() {
+        HBox box = new HBox(8);
+        box.setAlignment(Pos.CENTER_LEFT);
+        box.setPadding(new Insets(0, 14, 0, 16));
+
+        box.getChildren().addAll(
+                trafficDot("#ff5f57", "#e0443e", "关闭", () -> closeApp()),
+                trafficDot("#febc2e", "#dea123", "最小化", () -> stage.setIconified(true)),
+                trafficDot("#28c840", "#1aab29", "最大化",
+                        () -> stage.setMaximized(!stage.isMaximized())));
+        return box;
+    }
+
+    /** 一颗红绿灯：12px 圆点，鼠标移上去显示对应符号 */
+    private javafx.scene.layout.StackPane trafficDot(String color, String border,
+                                                     String tip, Runnable action) {
+        javafx.scene.layout.StackPane dot = new javafx.scene.layout.StackPane();
+        dot.setPrefSize(12, 12);
+        dot.setMinSize(12, 12);
+        dot.setMaxSize(12, 12);
+        String base = "-fx-background-radius: 6; -fx-background-color: " + color + ";"
+                + "-fx-border-radius: 6; -fx-border-color: " + border
+                + "; -fx-border-width: 0.5; -fx-cursor: hand;";
+        dot.setStyle(base);
+
+        javafx.scene.control.Label glyph = new javafx.scene.control.Label();
+        glyph.setStyle("-fx-font-size: 8px; -fx-text-fill: rgba(0,0,0,0.55);"
+                + "-fx-font-weight: bold;");
+        glyph.setText("");
+        dot.getChildren().add(glyph);
+
+        javafx.scene.control.Tooltip.install(dot, new javafx.scene.control.Tooltip(tip));
+        dot.setOnMouseEntered(e -> glyph.setText(switch (tip) {
+            case "关闭" -> "×";
+            case "最小化" -> "−";
+            default -> "＋";
+        }));
+        dot.setOnMouseExited(e -> glyph.setText(""));
+        dot.setOnMouseClicked(e -> {
+            e.consume();
+            action.run();
+        });
+        return dot;
     }
 
     /** 退出应用 */

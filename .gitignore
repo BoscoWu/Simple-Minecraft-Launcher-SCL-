@@ -34,3 +34,6 @@ dist/
 # ---- Python ----
 __pycache__/
 *.pyc
+# 构建时生成的 Python 依赖包（packaging/vendor-py.py）
+src/main/resources/py/vendor/
+src/main/resources/py/vendor.zip
