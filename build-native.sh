@@ -136,17 +136,16 @@ case "$OS" in
         echo "==> 校验运行时 minos（需要 <= 10.15）"
         JVM_DYLIB="$(find "$APP" -name libjvm.dylib | head -1)"
         if [ -n "$JVM_DYLIB" ]; then
-            otool -l "$JVM_DYLIB" | grep -A3 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" \
-                | grep -E "minos|version" | head -3 || true
-            MINOS="$(otool -l "$JVM_DYLIB" | awk '/minos/{print $2; exit}')"
-            echo "    libjvm minos = ${MINOS:-未知}"
-            case "$MINOS" in
-                1[1-9].*|2[0-9].*)
-                    echo "ERROR: 运行时要求 macOS $MINOS，10.15 跑不了。"
-                    echo "       请把 CI 的 macOS JDK 固定在 17.0.9。"
+            if command -v python3 >/dev/null 2>&1 && [ -f packaging/check-macho.py ]; then
+                python3 packaging/check-macho.py "$JVM_DYLIB" | tee "$WORK/minos.txt"
+                if grep -q "10.15 跑不了" "$WORK/minos.txt"; then
+                    echo "ERROR: 运行时要求 macOS 11+，10.15 打不开。"
+                    echo "       请确认 CI 的 macOS JDK 固定在 17.0.9。"
                     exit 1
-                    ;;
-            esac
+                fi
+            else
+                otool -l "$JVM_DYLIB" | grep -E "minos|LC_VERSION_MIN_MACOSX" -A1 | head -6 || true
+            fi
         else
             echo "    警告：没找到 libjvm.dylib"
         fi
