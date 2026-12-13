@@ -79,19 +79,32 @@ public final class Modrinth {
     public static List<Hit> search(Category category, String query,
                                    String gameVersion, String loader, int limit)
             throws Exception {
+        return search(category, query, gameVersion, loader, null, "downloads", limit);
+    }
+
+    /**
+     * 带标签和排序的搜索。
+     *
+     * @param tag  分类标签（如 optimization / technology），null 表示不限
+     * @param sort 排序：relevance / downloads / updated / newest / follows
+     */
+    public static List<Hit> search(Category category, String query,
+                                   String gameVersion, String loader,
+                                   String tag, String sort, int limit)
+            throws Exception {
         String alias = ChineseAlias.hasCjk(query)
                 ? ChineseAlias.resolve(query) : null;
         if (alias == null) {
-            return searchOnce(category, query, gameVersion, loader, limit);
+            return searchOnce(category, query, gameVersion, loader, tag, sort, limit);
         }
 
         Log.info("中文搜索「" + query.trim() + "」→ 英文「" + alias + "」");
-        List<Hit> primary = searchOnce(category, alias, gameVersion, loader, limit);
+        List<Hit> primary = searchOnce(category, alias, gameVersion, loader, tag, sort, limit);
 
         // 原文也搜一次，结果接在后面（避免把汉化包之类的漏掉）
         List<Hit> merged = new ArrayList<>(primary);
         try {
-            List<Hit> original = searchOnce(category, query, gameVersion, loader, limit);
+            List<Hit> original = searchOnce(category, query, gameVersion, loader, tag, sort, limit);
             java.util.Set<String> seen = new java.util.HashSet<>();
             for (Hit h : merged) seen.add(h.id());
             for (Hit h : original) {
@@ -105,12 +118,13 @@ public final class Modrinth {
     }
 
     private static List<Hit> searchOnce(Category category, String query,
-                                        String gameVersion, String loader, int limit)
+                                        String gameVersion, String loader,
+                                        String tag, String sort, int limit)
             throws Exception {
-        // 按下载量排序（原来是默认的相关度，列表看起来「乱七八糟」）
+        String index = (sort == null || sort.isBlank()) ? "downloads" : sort;
         StringBuilder url = new StringBuilder(API)
                 .append("/search?limit=").append(limit)
-                .append("&index=downloads");
+                .append("&index=").append(index);
 
         // ---- facets：按分类分组，同组内 OR、组间 AND ----
         List<String> groups = new ArrayList<>();
@@ -124,6 +138,9 @@ public final class Modrinth {
 
         if (gameVersion != null && !gameVersion.isBlank()) {
             groups.add("[\"versions:" + gameVersion + "\"]");
+        }
+        if (tag != null && !tag.isBlank()) {
+            groups.add("[\"categories:" + tag.toLowerCase() + "\"]");
         }
         // 加载器只对模组 / 整合包有意义：
         // 光影包、资源包、数据包挂 fabric 之类的分类会直接搜不到东西

@@ -200,19 +200,12 @@ public final class VersionPicker {
         }
 
         // ---------- 「尚未安装」 ----------
+        // 全部列出，不再只显示前 20 个（去掉「显示更多」）
         if (!notInstalled.isEmpty()) {
             listBox.getChildren().add(sectionHeader(
                     "支持但尚未安装的版本（需先到「游戏」页安装）", Theme.TEXT_MUTED));
-            int limit = Math.min(notInstalled.size(), 20);
-            for (int i = 0; i < limit; i++) {
-                String v = notInstalled.get(i);
+            for (String v : notInstalled) {
                 listBox.getChildren().add(makeRow(v, v, false, false, onPick));
-            }
-            if (notInstalled.size() > limit) {
-                Label more = new Label("还有 " + (notInstalled.size() - limit) + " 个版本未显示");
-                more.setStyle("-fx-font-size: 11.5px; -fx-text-fill: "
-                        + Theme.TEXT_MUTED + "; -fx-padding: 4 0 0 4;");
-                listBox.getChildren().add(more);
             }
         }
     }

@@ -10,12 +10,13 @@ public final class Theme {
     private Theme() {}
 
     // 主色
-    public static final String PRIMARY = "#3572b0";
-    public static final String PRIMARY_HOVER = "#2a5d94";
-    public static final String PRIMARY_LIGHT = "#4a8ad4";
+    // 配色方案可调（设置里的「界面配色」），所以这几个不是 final
+    public static String PRIMARY = "#3572b0";
+    public static String PRIMARY_HOVER = "#2a5d94";
+    public static String PRIMARY_LIGHT = "#4a8ad4";
 
     // 背景
-    public static final String BG = "#f0f4f8";
+    public static String BG = "#f0f4f8";
     public static final String WHITE = "#ffffff";
     public static final String SIDEBAR = "#ffffff";
 
@@ -52,7 +53,7 @@ public final class Theme {
     }
 
     /** 主样式表（内联，避免外部资源找不到） */
-    public static final String CSS = """
+    private static final String CSS_TEMPLATE = """
         .root {
             -fx-font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif;
             -fx-font-size: 13px;
@@ -305,19 +306,78 @@ public final class Theme {
 
         /* loading overlay */
         .overlay-bg { -fx-background-color: rgba(255,255,255,0.92); }
-        """.replace("%BG%", BG)
-            .replace("%PRIMARY%", PRIMARY)
-            .replace("%PRIMARY_HOVER%", PRIMARY_HOVER)
-            .replace("%PRIMARY_LIGHT%", PRIMARY_LIGHT)
-            .replace("%TEXT%", TEXT)
-            .replace("%TEXT_MUTED%", TEXT_MUTED)
-            .replace("%TEXT_ON_PRIMARY_DIM%", TEXT_ON_PRIMARY_DIM)
-            .replace("%DANGER%", DANGER)
-            .replace("%DANGER_HOVER%", DANGER_HOVER)
-            .replace("%GRAY_BTN%", GRAY_BTN)
-            .replace("%GRAY_HOVER%", GRAY_HOVER)
-            .replace("%BORDER%", BORDER)
-            .replace("%BORDER_LIGHT%", BORDER_LIGHT)
-            .replace("%RAD%", String.valueOf((int) RADIUS_SM))
-            .replace("%RADIUS%", String.valueOf((int) RADIUS));
+        """;
+
+
+    /** 当前配色方案的 id */
+    private static String currentScheme = "blue";
+
+    /** 可选的界面配色：id / 名称 / 主色 / 悬停色 / 亮色 / 背景色 */
+    public static final String[][] SCHEMES = {
+            {"blue",   "经典蓝", "#3572b0", "#2a5d94", "#4a8ad4", "#f0f4f8"},
+            {"green",  "森林绿", "#2f7d4f", "#256340", "#49a06a", "#eff6f1"},
+            {"orange", "落日橙", "#c26320", "#9e4f19", "#e07c39", "#fdf4ec"},
+            {"purple", "紫罗兰", "#6b46c1", "#553aa0", "#8a6ad6", "#f4f1fb"},
+            {"pink",   "少女粉", "#c2557f", "#9e4166", "#e07ba0", "#fdf1f5"},
+            {"dark",   "暗夜蓝", "#3b6fb5", "#2d5590", "#5c8fd0", "#101722"},
+    };
+
+    /**
+     * 应用配色方案。必须在创建界面之前调用。
+     */
+    public static void applyScheme(String id) {
+        String[] picked = SCHEMES[0];
+        if (id != null) {
+            for (String[] s : SCHEMES) {
+                if (s[0].equalsIgnoreCase(id.trim())) { picked = s; break; }
+            }
+        }
+        currentScheme = picked[0];
+        PRIMARY = picked[2];
+        PRIMARY_HOVER = picked[3];
+        PRIMARY_LIGHT = picked[4];
+        BG = picked[5];
+    }
+
+    public static String schemeId() {
+        return currentScheme;
+    }
+
+    /** 某个方案的显示名 */
+    public static String schemeName(String id) {
+        for (String[] s : SCHEMES) {
+            if (s[0].equalsIgnoreCase(id)) return s[1];
+        }
+        return SCHEMES[0][1];
+    }
+
+    /** 由显示名反查 id */
+    public static String schemeIdOf(String displayName) {
+        for (String[] s : SCHEMES) {
+            if (s[1].equals(displayName)) return s[0];
+        }
+        return "blue";
+    }
+
+    /**
+     * 生成样式表。每次调用都用当前颜色替换，配色切换后自动生效。
+     */
+    public static String css() {
+        return CSS_TEMPLATE
+                .replace("%BG%", BG)
+                .replace("%PRIMARY%", PRIMARY)
+                .replace("%PRIMARY_HOVER%", PRIMARY_HOVER)
+                .replace("%PRIMARY_LIGHT%", PRIMARY_LIGHT)
+                .replace("%TEXT%", TEXT)
+                .replace("%TEXT_MUTED%", TEXT_MUTED)
+                .replace("%TEXT_ON_PRIMARY_DIM%", TEXT_ON_PRIMARY_DIM)
+                .replace("%DANGER%", DANGER)
+                .replace("%DANGER_HOVER%", DANGER_HOVER)
+                .replace("%GRAY_BTN%", GRAY_BTN)
+                .replace("%GRAY_HOVER%", GRAY_HOVER)
+                .replace("%BORDER%", BORDER)
+                .replace("%BORDER_LIGHT%", BORDER_LIGHT)
+                .replace("%RAD%", String.valueOf((int) RADIUS_SM))
+                .replace("%RADIUS%", String.valueOf((int) RADIUS));
+    }
 }

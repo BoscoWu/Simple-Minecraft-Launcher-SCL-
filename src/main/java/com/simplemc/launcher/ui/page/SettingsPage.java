@@ -37,6 +37,8 @@ public final class SettingsPage {
     private ComboBox<String> priorityCombo;
     private ComboBox<String> windowSizeCombo;
     private ComboBox<String> authModeCombo;
+    /** 界面配色下拉框 */
+    private ComboBox<String> themeComboField;
     private ComboBox<String> ipProtocolCombo;
     private ComboBox<String> downloadSourceCombo;
     private Spinner<Integer> threadsSpinner;
@@ -280,6 +282,35 @@ public final class SettingsPage {
         memBox.getChildren().addAll(autoMemCheck, unitRow, maxRow, maxMemSlider,
                 minRow, minMemSlider, memHint);
         page.getChildren().add(sectionCard("游戏内存", memBox));
+
+        // ---------- 界面配色 ----------
+        VBox themeBox = new VBox(8);
+        ComboBox<String> themeCombo = new ComboBox<>();
+        themeCombo.setMaxWidth(Double.MAX_VALUE);
+        for (String[] s : Theme.SCHEMES) themeCombo.getItems().add(s[1]);
+        themeCombo.setValue(Theme.schemeName(config.getString("theme_scheme")));
+        Label themeHint = new Label("换个颜色让界面有点变化。改完点「保存设置」，"
+                + "重启启动器后生效。");
+        themeHint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        themeHint.setWrapText(true);
+
+        HBox themePreview = new HBox(6);
+        for (String[] s : Theme.SCHEMES) {
+            javafx.scene.layout.Region dot = new javafx.scene.layout.Region();
+            dot.setPrefSize(18, 18);
+            dot.setStyle("-fx-background-color: " + s[2] + "; -fx-background-radius: 9;"
+                    + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 9;");
+            javafx.scene.control.Tooltip.install(dot,
+                    new javafx.scene.control.Tooltip(s[1]));
+            dot.setOnMouseClicked(e -> themeCombo.setValue(s[1]));
+            dot.setCursor(javafx.scene.Cursor.HAND);
+            themePreview.getChildren().add(dot);
+        }
+        themeBox.getChildren().addAll(labeledField("界面配色", themeCombo),
+                themePreview, themeHint);
+        page.getChildren().add(sectionCard("界面外观", themeBox));
+
+        themeComboField = themeCombo;
 
         // ---------- 高级启动选项 ----------
         VBox advBox = new VBox(10);
@@ -933,6 +964,7 @@ public final class SettingsPage {
                 .set("launcher_visibility", visibleCombo.getValue())
                 .set("process_priority", priorityCombo.getValue())
                 .set("window_size", windowSizeCombo.getValue())
+                .set("theme_scheme", Theme.schemeIdOf(themeComboField.getValue()))
                 .set("auth_flow", authModeCombo.getValue())
                 .set("ip_preference", ipProtocolCombo.getValue())
                 .set("proxy", proxyField.getText())

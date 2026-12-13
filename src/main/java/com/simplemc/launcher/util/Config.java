@@ -39,6 +39,8 @@ public final class Config {
         // Azure 注册的客户端 ID 只有 app 通道可用：MSA 的 login.live.com
         // 会以「第一方应用不允许用户同意」为由直接拒绝。
         defaults.put("ms_channel", "app");
+        // 界面配色：blue / green / orange / purple / pink / dark
+        defaults.put("theme_scheme", "blue");
         defaults.put("jvm_args", "");
         defaults.put("game_args", "");
         defaults.put("java_path", "");

@@ -161,6 +161,16 @@ public final class GameLauncher {
                 if (trimmed.startsWith("-D") && trimmed.contains("= ")) {
                     trimmed = trimmed.replace("= ", "=").replace(" =", "=");
                 }
+
+                // -D 系统属性整串当参数，绝对不能按空格拆！
+                // 典型例子：1.16 的愚人节版本 20w14infinite 在版本 JSON 里写的是
+                //   "-Dos.name=Windows 10"
+                // 拆开会把 "10" 当成主类，报「找不到或无法加载主类 10」。
+                if (trimmed.startsWith("-D")) {
+                    if (!trimmed.isBlank()) cmd.add(trimmed);
+                    continue;
+                }
+
                 for (String part : splitArgs(trimmed)) {
                     if (part.isBlank()) continue;
                     if (part.equals("-cp") || part.equals("-classpath")) continue;

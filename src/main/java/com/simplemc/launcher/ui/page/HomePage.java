@@ -181,10 +181,14 @@ public final class HomePage {
         sidebar.getChildren().add(loginBtns);
 
         // 登录状态：显示在头像上方，一眼能看出现在是什么身份
+        // 居中要点：Label 默认宽度只有文字那么宽、靠左贴边，
+        // 必须撑满侧边栏宽度并设置居中对齐，文字才会在头像正中间。
         playerStatus.getStyleClass().add("player-status");
-        playerStatus.setWrapText(true);
+        playerStatus.setWrapText(false);
         playerStatus.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
-        playerStatus.setMaxWidth(190);
+        playerStatus.setAlignment(Pos.CENTER);
+        playerStatus.setMaxWidth(Double.MAX_VALUE);
+        playerStatus.setPadding(new Insets(4, 0, 4, 0));
         sidebar.getChildren().add(playerStatus);
 
         // 头像

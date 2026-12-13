@@ -61,7 +61,7 @@ public final class MainWindow {
 
         Scene scene = new Scene(root, 1080, 760);
         scene.getStylesheets().add("data:text/css;base64," + java.util.Base64.getEncoder()
-                .encodeToString(Theme.CSS.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                .encodeToString(Theme.css().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
         // 圆角处理：
         //   Windows 11 → DWM 原生圆角（由 applyWindowCorners 设置）

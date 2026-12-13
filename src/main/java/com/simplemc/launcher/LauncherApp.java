@@ -61,8 +61,13 @@ public class LauncherApp extends Application {
 
     private void buildMain(Stage stage) {
         try {
-            window = new MainWindow(stage);
+            // 配色方案必须在创建窗口之前应用（样式表在窗口构建时生成）
             config = new Config();
+            com.simplemc.launcher.ui.Theme.applyScheme(
+                    config.getString("theme_scheme"));
+            Log.info("界面配色: " + config.getString("theme_scheme"));
+
+            window = new MainWindow(stage);
 
             // 先把窗口显示出来，让用户立刻看到界面，
             // 页面内容随后再填（构建页面涉及本地扫描，需要一点时间）。

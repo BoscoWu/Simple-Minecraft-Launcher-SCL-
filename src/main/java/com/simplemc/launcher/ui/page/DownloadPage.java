@@ -363,28 +363,13 @@ public final class DownloadPage {
 
         // 懒加载：首次展开时才填充
         final boolean[] loaded = {false};
-        final int PAGE = 40;
 
         Runnable loadFirst = () -> {
             if (loaded[0]) return;
             loaded[0] = true;
-            int limit = Math.min(list.size(), PAGE);
-            for (int i = 0; i < limit; i++) {
+            // 直接全部列出，不再分页（去掉「加载更多」按钮）
+            for (int i = 0; i < list.size(); i++) {
                 content.getChildren().add(makeVersionRow(list.get(i)));
-            }
-            if (list.size() > limit) {
-                Button more = new Button("加载更多（还有 " + (list.size() - limit) + " 个）");
-                more.getStyleClass().add("btn-gray");
-                more.setOnAction(ev -> {
-                    int from = content.getChildren().size() - 1;
-                    int to = Math.min(list.size(), from + PAGE);
-                    content.getChildren().remove(more);
-                    for (int i = from; i < to; i++) {
-                        content.getChildren().add(makeVersionRow(list.get(i)));
-                    }
-                    if (to < list.size()) content.getChildren().add(more);
-                });
-                content.getChildren().add(more);
             }
         };
 
@@ -925,6 +910,41 @@ public final class DownloadPage {
         searchBtn.getStyleClass().add("btn-primary");
         searchRow.getChildren().addAll(search, searchBtn);
 
+        // ---------- 筛选栏：来源 / 标签 / 排序 / 版本 / 加载器 + 刷新 ----------
+        ComboBox<String> fSource = filterCombo(
+                new String[]{"全部", "Modrinth"}, "全部", 110);
+        ComboBox<String> fTag = filterCombo(tagOptions(category), "全部", 130);
+        ComboBox<String> fSort = filterCombo(new String[]{
+                "默认", "下载量", "最近更新", "最新发布", "关注数"}, "默认", 130);
+        ComboBox<String> fVersion = filterCombo(versionOptions(), "任意", 150);
+        ComboBox<String> fLoader = filterCombo(loaderOptions(category), "任意", 130);
+
+        Button refresh = new Button("⟳");
+        refresh.setStyle("-fx-background-color: transparent; -fx-font-size: 17px;"
+                + "-fx-text-fill: " + Theme.PRIMARY + "; -fx-cursor: hand;");
+        refresh.setTooltip(new javafx.scene.control.Tooltip("刷新"));
+
+        HBox filterRow1 = new HBox(6,
+                filterLabel("来源"), fSource,
+                filterLabel("标签"), fTag,
+                filterLabel("排序方式"), fSort,
+                refresh);
+        filterRow1.setAlignment(Pos.CENTER_LEFT);
+
+        HBox filterRow2 = new HBox(6,
+                filterLabel("版本"), fVersion,
+                filterLabel("加载器"), fLoader);
+        filterRow2.setAlignment(Pos.CENTER_LEFT);
+
+        VBox filterBar = new VBox(6, filterRow1, filterRow2);
+        filterBar.setPadding(new Insets(8, 10, 8, 10));
+        filterBar.setStyle("-fx-background-color: white; -fx-background-radius: 8;"
+                + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 8;");
+
+        // 来源目前只有 Modrinth（CurseForge 未接入），选它等于「全部」
+        fSource.valueProperty().addListener((o, a, b) -> {
+        });
+
         ScrollPane scroll = new ScrollPane();
         scroll.setFitToWidth(true);
         scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
@@ -932,7 +952,7 @@ public final class DownloadPage {
         scroll.setContent(list);
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
-        page.getChildren().addAll(titleRow, searchRow, scroll);
+        page.getChildren().addAll(titleRow, searchRow, filterBar, scroll);
 
         // 拖拽由 MainWindow 的全局处理接管（整窗口都能拖入），
         // 这里不再单独绑定，避免两处逻辑冲突。
@@ -955,28 +975,35 @@ public final class DownloadPage {
                     if (mc == null) {
                         result = List.of();
                     } else {
-                        // 版本过滤只是为了缩小范围。
-                        // 如果算出来的版本号不对（例如把 neoforge-21.1.268
-                        // 解析成 21.1.268），搜索结果会是空的 ——
-                        // 所以解析失败时宁可不带版本过滤。
-                        String gameVer = config.getString("current_version");
-                        String parsed = new InstanceManager(Constants.MC_DIR)
-                                .resolveBaseVersion(gameVer);
-                        final String baseVer;
-                        if (!isPlausibleMcVersion(parsed)) {
-                            Log.warn("解析出的游戏版本不合理（" + parsed
-                                    + "），搜索时不带版本过滤");
-                            baseVer = null;
+                        // 版本：筛选栏选「任意」时就按当前实例的版本收窄
+                        String pickedVer = fVersion.getValue();
+                        String baseVer;
+                        if (pickedVer != null && !pickedVer.startsWith("任意")) {
+                            baseVer = pickedVer;
                         } else {
-                            baseVer = parsed;
+                            String gameVer = config.getString("current_version");
+                            String parsed = new InstanceManager(Constants.MC_DIR)
+                                    .resolveBaseVersion(gameVer);
+                            if (!isPlausibleMcVersion(parsed)) {
+                                Log.warn("解析出的游戏版本不合理（" + parsed
+                                        + "），搜索时不带版本过滤");
+                                baseVer = null;
+                            } else {
+                                baseVer = parsed;
+                            }
                         }
 
-                        List<Modrinth.Hit> found = Modrinth.search(mc, q, baseVer, null, 20);
+                        String loader = loaderValue(fLoader.getValue());
+                        String tag = tagValue(fTag.getValue());
+                        String sort = sortValue(fSort.getValue());
 
-                        // 带版本过滤没结果时，放宽再搜一次
+                        List<Modrinth.Hit> found = Modrinth.search(
+                                mc, q, baseVer, loader, tag, sort, 40);
+
+                        // 带版本过滤没结果时，放宽版本条件再搜一次
                         if (found.isEmpty() && baseVer != null) {
                             Log.info("限定 " + baseVer + " 没有结果，放宽版本条件重试");
-                            found = Modrinth.search(mc, q, null, null, 20);
+                            found = Modrinth.search(mc, q, null, loader, tag, sort, 40);
                         }
                         result = found;
                     }
@@ -1005,9 +1032,86 @@ public final class DownloadPage {
 
         searchBtn.setOnAction(e -> doSearch.run());
         search.setOnAction(e -> doSearch.run());
+        refresh.setOnAction(e -> doSearch.run());
+        // 改任何一个筛选条件都立即重新搜索
+        for (ComboBox<String> cb : new ComboBox[]{fSource, fTag, fSort, fVersion, fLoader}) {
+            cb.valueProperty().addListener((o, a, b) -> doSearch.run());
+        }
         Platform.runLater(doSearch);
 
         return page;
+    }
+
+    // ---------------- 筛选栏辅助 ----------------
+
+    private Label filterLabel(String text) {
+        Label l = new Label(text);
+        l.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        return l;
+    }
+
+    private ComboBox<String> filterCombo(String[] items, String def, double width) {
+        ComboBox<String> cb = new ComboBox<>();
+        cb.getItems().addAll(items);
+        cb.setValue(def);
+        cb.setPrefWidth(width);
+        cb.setMaxWidth(width);
+        return cb;
+    }
+
+    /** 标签选项：Modrinth 的 categories 值 */
+    private String[] tagOptions(String category) {
+        return switch (category) {
+            case "光影包" -> new String[]{"全部", "Cartoon", "Realistic", "Fantasy",
+                    "Semi-realistic", "Vanilla-like"};
+            case "资源包" -> new String[]{"全部", "16x", "32x", "64x", "128x", "256x+",
+                    "Vanilla-like", "Realistic"};
+            case "数据包" -> new String[]{"全部", "Adventure", "Utility", "Worldgen",
+                    "Magic", "Technology"};
+            case "整合包" -> new String[]{"全部", "Adventure", "Optimization",
+                    "Technology", "Magic", "Questing", "Kitchen-sink"};
+            default -> new String[]{"全部", "Optimization", "Technology", "Magic",
+                    "Adventure", "Decoration", "Storage", "Utility", "Library",
+                    "Worldgen"};
+        };
+    }
+
+    /** 加载器选项（只对模组/整合包有意义） */
+    private String[] loaderOptions(String category) {
+        if ("模组".equals(category) || "整合包".equals(category)) {
+            return new String[]{"任意", "Fabric", "Forge", "NeoForge", "Quilt"};
+        }
+        return new String[]{"任意"};
+    }
+
+    /** 版本选项：常用版本 + 任意 */
+    private String[] versionOptions() {
+        return new String[]{"任意", "1.21.4", "1.21.1", "1.21", "1.20.6", "1.20.4",
+                "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.16.5", "1.12.2"};
+    }
+
+    private String tagValue(String v) {
+        return (v == null || v.startsWith("全部")) ? null : v.toLowerCase();
+    }
+
+    private String loaderValue(String v) {
+        if (v == null || v.startsWith("任意")) return null;
+        return switch (v) {
+            case "NeoForge" -> "neoforge";
+            default -> v.toLowerCase();
+        };
+    }
+
+    private String sortValue(String v) {
+        if (v == null) return "downloads";
+        return switch (v) {
+            case "默认" -> "relevance";
+            case "下载量" -> "downloads";
+            case "最近更新" -> "updated";
+            case "最新发布" -> "newest";
+            case "关注数" -> "follows";
+            default -> "downloads";
+        };
     }
 
     // ---------------- 整合包导入 ----------------
