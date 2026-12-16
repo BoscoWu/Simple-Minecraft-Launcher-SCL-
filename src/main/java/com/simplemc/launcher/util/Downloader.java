@@ -52,6 +52,9 @@ public final class Downloader {
     /** 低于此大小不分片，避免开销大于收益 */
     private static final long MIN_MULTI_SIZE = 512 * 1024;
 
+    /** 探测专用客户端（短超时，快速跳过挂掉的镜像） */
+    private static volatile HttpClient probeClient;
+
     /**
      * 单线程下载开关（线程本地）。
      *
@@ -161,9 +164,43 @@ public final class Downloader {
 
         Downloader d = instance();
         Exception last = null;
+
+        // 1. 先在所有候选源里找一个能分片的（支持 Range 且知道总大小），
+        //    所有能分片的源都会作为分片的镜像池 —— 某个源慢/挂掉时
+        //    单段可以自动换源，而不是整个文件只能吊死在一个源上。
+        long total = -1;
+        List<String> rangeUrls = new ArrayList<>();
+        for (String url : safe) {
+            long size = d.probeSize(url);
+            if (size > MIN_MULTI_SIZE) {
+                total = size;
+                rangeUrls.add(url);
+            }
+        }
+
+        if (!rangeUrls.isEmpty() && !forceSingle()) {
+            try {
+                d.multiPart(rangeUrls, dest, total, progress);
+                if (expectedSha1 != null) {
+                    String got = sha1(dest);
+                    if (!got.equalsIgnoreCase(expectedSha1)) {
+                        Files.deleteIfExists(dest);
+                        throw new IOException("SHA1 不匹配: 期望 " + expectedSha1
+                                + " 实际 " + got);
+                    }
+                }
+                return dest;
+            } catch (Exception e) {
+                last = e;
+                Log.warn("分片下载失败，退回单流: " + describe(e));
+                Files.deleteIfExists(dest);
+            }
+        }
+
+        // 2. 单流（不支持分片、或者分片全部失败时）
         for (String url : safe) {
             try {
-                d.downloadOne(url, dest, progress);
+                d.singleStream(url, dest, progress);
                 if (expectedSha1 != null) {
                     String got = sha1(dest);
                     if (!got.equalsIgnoreCase(expectedSha1)) {
@@ -200,116 +237,153 @@ public final class Downloader {
         return download(List.of(url), dest, progress, null);
     }
 
-    private void downloadOne(String url, Path dest, Progress progress) throws Exception {
-        long size = -1;
-        boolean supportRange = false;
-
-        // 用 Range: bytes=0-0 探测
+    /**
+     * 探测某个源：支持分片（Range）时返回文件总大小，否则返回 -1。
+     *
+     * <p>用独立的短超时客户端，避免一个挂掉的镜像拖 20 秒 —— 更新包有 4 个
+     * 候选源，逐个撞超时就是白等一分钟。</p>
+     */
+    private long probeSize(String url) {
         try {
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofSeconds(25))
+                    .timeout(Duration.ofSeconds(8))
                     .header("User-Agent", Constants.USER_AGENT)
                     .header("Range", "bytes=0-0")
                     .GET().build();
-            HttpResponse<byte[]> resp = client().send(req, HttpResponse.BodyHandlers.ofByteArray());
-
+            HttpResponse<byte[]> resp = probeClient().send(req,
+                    HttpResponse.BodyHandlers.ofByteArray());
             String ctype = resp.headers().firstValue("content-type").orElse("");
-            if (ctype.toLowerCase().contains("text/html")) {
-                throw new IOException("服务器返回网页而非文件（可能被劫持）: " + ctype);
-            }
+            if (ctype.toLowerCase().contains("text/html")) return -1;
             if (resp.statusCode() == 206) {
                 String cr = resp.headers().firstValue("content-range").orElse("");
                 int slash = cr.indexOf('/');
-                if (slash > 0) {
-                    size = Long.parseLong(cr.substring(slash + 1).trim());
-                    supportRange = true;
-                }
+                if (slash > 0) return Long.parseLong(cr.substring(slash + 1).trim());
             } else if (resp.statusCode() == 200) {
-                size = resp.headers().firstValue("content-length")
-                        .map(Long::parseLong).orElse(-1L);
                 String accept = resp.headers().firstValue("accept-ranges").orElse("");
-                supportRange = accept.toLowerCase().contains("bytes");
+                if (accept.toLowerCase().contains("bytes")) {
+                    return resp.headers().firstValue("content-length")
+                            .map(Long::parseLong).orElse(-1L);
+                }
             }
-        } catch (IOException e) {
-            throw e;
         } catch (Exception e) {
-            Log.warn("探测失败: " + e.getMessage());
+            Log.warn("探测 " + shorten(url) + " 失败: " + describe(e));
         }
-
-        if (supportRange && size > MIN_MULTI_SIZE && !forceSingle()) {
-            try {
-                multiPart(url, dest, size, progress);
-                return;
-            } catch (Exception e) {
-                Log.warn("分片下载失败，退回单流: " + e.getMessage());
-                Files.deleteIfExists(dest);
-            }
-        }
-        singleStream(url, dest, progress);
+        return -1;
     }
 
-    /** 分片并发下载 */
-    private void multiPart(String url, Path dest, long total, Progress progress)
+    /** 分片下载的落盘目录：放在缓存目录，不往用户文件夹里丢 .parts */
+    private Path partsDir(Path dest) {
+        String key = Integer.toHexString(dest.toAbsolutePath().toString().hashCode());
+        return Constants.DATA_DIR.resolve("cache").resolve("parts")
+                .resolve(dest.getFileName() + "-" + key);
+    }
+
+    /**
+     * 分片并发下载 + 多源 + 断点续传。
+     *
+     * <p>要点：</p>
+     * <ul>
+     *   <li>分片文件放在 {@code cache/parts/} 下，不污染用户目录</li>
+     *   <li>每个分片都支持从上次的字节位置继续（Range 请求）</li>
+     *   <li>失败时不删分片 —— 下次（甚至下次启动）继续下</li>
+     *   <li>每个分片在自己的候选源里轮换，某个镜像慢/挂只影响它那一份</li>
+     * </ul>
+     */
+    private void multiPart(List<String> urls, Path dest, long total, Progress progress)
             throws Exception {
         int segCount = (int) Math.max(1, Math.min(defaultConnections, total / CHUNK));
         long segSize = total / segCount;
 
-        Path partDir = dest.resolveSibling(dest.getFileName() + ".parts");
-        Files.createDirectories(partDir);
+        Path partDir = partsDir(dest);
+        Path meta = partDir.resolve("meta.txt");
 
-        AtomicLong done = new AtomicLong();
+        // 校验能不能续传：分片数 / 总大小必须一致，否则当旧数据作废
+        boolean resume = false;
+        if (Files.isRegularFile(meta)) {
+            try {
+                String[] m = Files.readString(meta).trim().split("\\s+");
+                if (m.length >= 2 && total == Long.parseLong(m[0])
+                        && segCount == Integer.parseInt(m[1])) {
+                    resume = true;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (!resume) {
+            deleteTree(partDir);
+            Files.createDirectories(partDir);
+            Files.writeString(meta, total + " " + segCount + "\n");
+        } else {
+            Log.info("发现未完成的下载分片，继续续传: " + segCount + " 段");
+        }
+
+        // 已下载的字节（续传时进度条要直接显示在正确位置）
+        long already = 0;
+        for (int i = 0; i < segCount; i++) {
+            long start = i * segSize;
+            long end = (i == segCount - 1) ? total - 1 : (start + segSize - 1);
+            long want = end - start + 1;
+            Path p = partDir.resolve(i + ".part");
+            if (Files.isRegularFile(p)) {
+                already += Math.min(want, Files.size(p));
+            }
+        }
+        if (progress != null) progress.onProgress(already, total);
+
+        AtomicLong done = new AtomicLong(already);
         long[] perSeg = new long[segCount];
         Object lock = new Object();
 
+        ExecutorService pool = Executors.newFixedThreadPool(segCount);
+        List<Future<Void>> futures = new ArrayList<>();
         try {
-            ExecutorService pool = Executors.newFixedThreadPool(segCount);
-            List<Future<Void>> futures = new ArrayList<>();
-            try {
-                for (int i = 0; i < segCount; i++) {
-                    final int idx = i;
-                    final long start = i * segSize;
-                    final long end = (i == segCount - 1) ? total - 1 : (start + segSize - 1);
-                    futures.add(pool.submit((Callable<Void>) () -> {
-                        fetchSegment(url, partDir, idx, start, end,
-                                got -> {
-                                    synchronized (lock) {
-                                        long delta = got - perSeg[idx];
-                                        perSeg[idx] = got;
-                                        long now = done.addAndGet(delta);
-                                        if (progress != null) progress.onProgress(now, total);
-                                    }
-                                });
-                        return null;
-                    }));
-                }
-                for (Future<Void> f : futures) {
-                    f.get();
-                }
-            } finally {
-                pool.shutdownNow();
+            for (int i = 0; i < segCount; i++) {
+                final int idx = i;
+                final long start = i * segSize;
+                final long end = (i == segCount - 1) ? total - 1 : (start + segSize - 1);
+                futures.add(pool.submit((Callable<Void>) () -> {
+                    Path p = partDir.resolve(idx + ".part");
+                    long initHave = Files.isRegularFile(p) ? Math.min(end - start + 1, Files.size(p)) : 0;
+                    perSeg[idx] = initHave;
+                    fetchSegment(urls, partDir, idx, start, end,
+                            got -> {
+                                synchronized (lock) {
+                                    long delta = got - perSeg[idx];
+                                    perSeg[idx] = got;
+                                    long now = done.addAndGet(delta);
+                                    if (progress != null) progress.onProgress(now, total);
+                                }
+                            });
+                    return null;
+                }));
             }
+            for (Future<Void> f : futures) {
+                f.get();
+            }
+        } catch (Exception e) {
+            // 注意：这里故意不删分片，留给下次续传
+            throw e;
+        } finally {
+            pool.shutdownNow();
+        }
 
-            // 合并：流式追加，别把每个分片整个读进内存
-            try (RandomAccessFile out = new RandomAccessFile(dest.toFile(), "rw")) {
-                out.setLength(0);
-                byte[] buf = new byte[1 << 20];
-                for (int i = 0; i < segCount; i++) {
-                    Path p = partDir.resolve(i + ".part");
-                    try (java.io.InputStream in = Files.newInputStream(p)) {
-                        int n;
-                        while ((n = in.read(buf)) > 0) {
-                            out.write(buf, 0, n);
-                        }
+        // 合并：流式追加，别把每个分片整个读进内存
+        try (RandomAccessFile out = new RandomAccessFile(dest.toFile(), "rw")) {
+            out.setLength(0);
+            byte[] buf = new byte[1 << 20];
+            for (int i = 0; i < segCount; i++) {
+                Path p = partDir.resolve(i + ".part");
+                try (java.io.InputStream in = Files.newInputStream(p)) {
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
                     }
                 }
             }
-        } finally {
-            // 不管成功还是失败都要清掉分片目录。
-            // 原来只在成功路径删，中途失败（429、断流、用户关窗口）
-            // 就会在用户目录里留下一个 xxx.exe.parts 文件夹，
-            // 而 Windows 默认隐藏 .parts 后缀，看起来像是凭空多了个文件夹。
-            deleteTree(partDir);
         }
+
+        // 成功才删除分片
+        deleteTree(partDir);
     }
 
     /** 递归删除（失败不抛异常） */
@@ -330,8 +404,12 @@ public final class Downloader {
         void update(long got);
     }
 
-    /** 下载单个分片（支持断点续传） */
-    private void fetchSegment(String url, Path partDir, int idx,
+    /**
+     * 下载单个分片：支持断点续传 + 多源轮换。
+     *
+     * @param urls 候选源，每个分片按自己的序号轮换，避免全部挤在一个镜像上
+     */
+    private void fetchSegment(List<String> urls, Path partDir, int idx,
                               long start, long end, SegProgress cb) throws Exception {
         Path segFile = partDir.resolve(idx + ".part");
         long want = end - start + 1;
@@ -342,23 +420,41 @@ public final class Downloader {
         }
 
         int attempts = 0;
-        while (attempts < 5) {
+        int maxAttempts = 8;
+        while (attempts < maxAttempts) {
             attempts++;
+            String url = urls.get((idx + attempts - 1) % urls.size());
             try {
                 HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                         .timeout(Duration.ofSeconds(60))
                         .header("User-Agent", Constants.USER_AGENT)
                         .header("Range", "bytes=" + (start + have) + "-" + end)
                         .GET().build();
-                HttpResponse<InputStream> resp = client().send(req, HttpResponse.BodyHandlers.ofInputStream());
+                HttpResponse<InputStream> resp = client().send(req,
+                        HttpResponse.BodyHandlers.ofInputStream());
 
                 if (resp.statusCode() != 200 && resp.statusCode() != 206) {
                     throw new IOException("HTTP " + resp.statusCode());
                 }
+                // 服务器忽略 Range（返回 200）时必须从头读，并丢弃已写入的部分，
+                // 否则会把整段内容错位拼进分片里
+                boolean ignoreRange = resp.statusCode() == 200 && have > 0;
+                if (ignoreRange) {
+                    have = 0;
+                }
                 long cur = have;
                 try (RandomAccessFile raf = new RandomAccessFile(segFile.toFile(), "rw");
                      InputStream in = resp.body()) {
+                    raf.setLength(have);
                     raf.seek(have);
+                    if (ignoreRange) {
+                        long skip = start;
+                        while (skip > 0) {
+                            long s = in.skip(skip);
+                            if (s <= 0) break;
+                            skip -= s;
+                        }
+                    }
                     byte[] buf = new byte[64 * 1024];
                     int n;
                     while ((n = in.read(buf)) > 0) {
@@ -374,13 +470,53 @@ public final class Downloader {
                 have = Files.size(segFile);
             } catch (Exception e) {
                 have = Files.exists(segFile) ? Files.size(segFile) : 0;
-                if (attempts >= 5) throw e;
-                Thread.sleep(800L * attempts);
+                if (attempts >= maxAttempts) throw e;
+                Log.warn("分片 " + idx + " 失败（" + shorten(url) + "），换源重试: "
+                        + describe(e));
+                Thread.sleep(600L * attempts);
             }
         }
     }
 
-    /** 单流下载 */
+    /**
+     * 清理超过 7 天没动过的分片缓存（用户早就放弃了的下载）。
+     * 启动时在后台调一次就行。
+     */
+    public static void cleanupStaleParts() {
+        try {
+            Path dir = Constants.DATA_DIR.resolve("cache").resolve("parts");
+            if (!Files.isDirectory(dir)) return;
+            long cutoff = System.currentTimeMillis() - 7L * 24 * 3600 * 1000;
+            int removed = 0;
+            try (var s = Files.list(dir)) {
+                for (Path p : s.toList()) {
+                    try {
+                        long modified = Files.getLastModifiedTime(p).toMillis();
+                        if (modified < cutoff) {
+                            deleteTree(p);
+                            removed++;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            if (removed > 0) Log.info("已清理 " + removed + " 个过期的分片缓存");
+        } catch (Exception e) {
+            Log.warn("清理分片缓存失败: " + e.getMessage());
+        }
+    }
+
+    /** 探测专用的短超时客户端 */
+    private static HttpClient probeClient() {
+        if (probeClient == null) {
+            probeClient = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(5))
+                    .followRedirects(HttpClient.Redirect.NORMAL)
+                    .build();
+        }
+        return probeClient;
+    }
+
     private void singleStream(String url, Path dest, Progress progress) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofMinutes(10))

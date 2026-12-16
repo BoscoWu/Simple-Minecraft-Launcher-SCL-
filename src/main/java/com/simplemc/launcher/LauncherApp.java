@@ -52,6 +52,14 @@ public class LauncherApp extends Application {
         Log.info("启动日志: 下载线程数=" + threads
                 + (Constants.useRoundedCorners() ? ", 圆角界面" : ", 直角界面"));
 
+        // 后台清理过期的分片缓存（超过 7 天没动过的下载残留）
+        new Thread(() -> {
+            try {
+                Thread.sleep(5000);
+                com.simplemc.launcher.util.Downloader.cleanupStaleParts();
+            } catch (Exception ignored) {
+            }
+        }, "parts-cleanup").start();
         // 目录完整性自检：补回被误删的 .minecraft 及其子目录
         this.repairResult = com.simplemc.launcher.core.DirRepair.checkAndRepair();
 
