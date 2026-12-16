@@ -41,6 +41,8 @@ public final class Config {
         defaults.put("ms_channel", "app");
         // 界面配色：blue / green / orange / purple / pink / dark
         defaults.put("theme_scheme", "blue");
+        // 自定义主色 #RRGGBB（为空则用 theme_scheme）
+        defaults.put("theme_primary", "");
         defaults.put("jvm_args", "");
         defaults.put("game_args", "");
         defaults.put("java_path", "");

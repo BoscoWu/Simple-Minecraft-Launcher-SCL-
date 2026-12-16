@@ -61,13 +61,29 @@ public class LauncherApp extends Application {
 
     private void buildMain(Stage stage) {
         try {
-            // 配色方案必须在创建窗口之前应用（样式表在窗口构建时生成）
+            // 配色必须在创建窗口之前应用（样式表在窗口构建时生成）
             config = new Config();
-            com.simplemc.launcher.ui.Theme.applyScheme(
-                    config.getString("theme_scheme"));
-            Log.info("界面配色: " + config.getString("theme_scheme"));
+            String savedColor = config.getString("theme_primary");
+            if (com.simplemc.launcher.ui.Theme.normalizeHex(savedColor)) {
+                com.simplemc.launcher.ui.Theme.applyPrimary(savedColor);
+            } else {
+                // 兼容旧版存的主题 id
+                com.simplemc.launcher.ui.Theme.applyScheme(
+                        config.getString("theme_scheme"));
+            }
+            Log.info("界面配色: " + com.simplemc.launcher.ui.Theme.entryOf(
+                    com.simplemc.launcher.ui.Theme.PRIMARY));
 
             window = new MainWindow(stage);
+
+            // 换配色时实时重建页面（页面里很多颜色是创建时取的值）
+            window.setOnThemeChanged(() -> {
+                try {
+                    rebuildPages(stage);
+                } catch (Exception e) {
+                    Log.warn("重建页面失败: " + e.getMessage());
+                }
+            });
 
             // 先把窗口显示出来，让用户立刻看到界面，
             // 页面内容随后再填（构建页面涉及本地扫描，需要一点时间）。
@@ -92,8 +108,25 @@ public class LauncherApp extends Application {
         }
     }
 
+    /**
+     * 配色改变后重建界面。
+     *
+     * <p>先清空已注册的页面和导航按钮，再走一遍 buildPages；
+     * 这样页面里那些用 Theme 生成的 inline 颜色也会跟着更新。</p>
+     */
+    private void rebuildPages(Stage stage) {
+        String keep = window.currentPage();
+        window.clearPages();
+        buildPages(stage, keep.isBlank() ? "设置" : keep);
+    }
+
     /** 构建各页面并切到首页 */
     private void buildPages(Stage stage) {
+        buildPages(stage, "启动");
+    }
+
+    /** 构建各页面并切到指定页面 */
+    private void buildPages(Stage stage, String initialPage) {
         HomePage home = new HomePage(window, config);
         window.addPage("启动", () -> {
             window.contentHost().getChildren().setAll(home.root());
@@ -118,7 +151,7 @@ public class LauncherApp extends Application {
             window.contentHost().getChildren().setAll(settings.root());
         });
 
-        window.switchTo("启动");
+        window.switchTo(initialPage);
         Log.info("界面加载完成");
 
         // 后台自动检查更新

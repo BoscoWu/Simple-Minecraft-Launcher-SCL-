@@ -339,6 +339,101 @@ public final class Theme {
         BG = picked[5];
     }
 
+    /**
+     * 调色板：{@code "#RRGGBB 名称"}。
+     *
+     * <p>设置页直接按这个字符串显示和选择，格式就是用户要求的
+     * 「#000000 黑色」。</p>
+     */
+    public static final String[] PALETTE = {
+            "#000000 黑色", "#FFFFFF 白色", "#6b7684 灰色",
+            "#3572b0 经典蓝", "#3b6fb5 暗夜蓝", "#1e88e5 天蓝",
+            "#00897b 青绿", "#2f7d4f 森林绿", "#43a047 绿色",
+            "#7cb342 草绿", "#c0ca33 黄绿", "#fdd835 黄色",
+            "#fb8c00 橙色", "#c26320 落日橙", "#e53935 红色",
+            "#c2557f 少女粉", "#d81b60 玫红", "#8e24aa 紫色",
+            "#6b46c1 紫罗兰", "#3949ab 靛蓝", "#6d4c41 棕色",
+    };
+
+    /** 取「#RRGGBB 名称」里的十六进制部分 */
+    public static String hexOf(String paletteEntry) {
+        if (paletteEntry == null) return "#000000";
+        int sp = paletteEntry.indexOf(' ');
+        String hex = sp > 0 ? paletteEntry.substring(0, sp) : paletteEntry;
+        hex = hex.trim();
+        if (!hex.startsWith("#")) hex = "#" + hex;
+        return normalizeHex(hex) ? hex : "#000000";
+    }
+
+    /** 取「#RRGGBB 名称」里的名称部分 */
+    public static String nameOf(String paletteEntry) {
+        if (paletteEntry == null) return "";
+        int sp = paletteEntry.indexOf(' ');
+        return sp > 0 ? paletteEntry.substring(sp + 1).trim() : "";
+    }
+
+    /** 校验并规范成 #RRGGBB */
+    public static boolean normalizeHex(String hex) {
+        return hex != null && hex.matches("#[0-9a-fA-F]{6}");
+    }
+
+    /** 根据十六进制颜色找调色板里的名字；找不到返回空串 */
+    public static String paletteName(String hex) {
+        if (hex == null) return "";
+        for (String p : PALETTE) {
+            if (hexOf(p).equalsIgnoreCase(hex)) return nameOf(p);
+        }
+        return "";
+    }
+
+    /**
+     * 应用自定义主色，并自动推导悬停色 / 亮色 / 背景色。
+     *
+     * <p>这样用户只需要选一个颜色，其它配色自动跟着变，
+     * 不会出现「主色换了但背景还是旧的」。</p>
+     */
+    public static void applyPrimary(String hex) {
+        if (!normalizeHex(hex)) return;
+        PRIMARY = hex;
+        PRIMARY_HOVER = shade(hex, -0.18);
+        PRIMARY_LIGHT = shade(hex, 0.22);
+        BG = tint(hex, 0.94);
+        currentScheme = hex;
+    }
+
+    /** 计算「#RRGGBB 名称」字符串（给设置页显示） */
+    public static String entryOf(String hex) {
+        if (!normalizeHex(hex)) return "#000000 黑色";
+        String name = paletteName(hex);
+        return hex + (name.isEmpty() ? "" : " " + name);
+    }
+
+    /** 调亮/调暗：factor 正数变亮，负数变暗 */
+    private static String shade(String hex, double factor) {
+        int r = Integer.parseInt(hex.substring(1, 3), 16);
+        int g = Integer.parseInt(hex.substring(3, 5), 16);
+        int b = Integer.parseInt(hex.substring(5, 7), 16);
+        r = clamp255(factor >= 0 ? r + (int) ((255 - r) * factor) : r + (int) (r * factor));
+        g = clamp255(factor >= 0 ? g + (int) ((255 - g) * factor) : g + (int) (g * factor));
+        b = clamp255(factor >= 0 ? b + (int) ((255 - b) * factor) : b + (int) (b * factor));
+        return String.format("#%02x%02x%02x", r, g, b);
+    }
+
+    /** 把主色往白色混合，得到很淡的背景色 */
+    private static String tint(String hex, double white) {
+        int r = Integer.parseInt(hex.substring(1, 3), 16);
+        int g = Integer.parseInt(hex.substring(3, 5), 16);
+        int b = Integer.parseInt(hex.substring(5, 7), 16);
+        r = clamp255((int) (r + (255 - r) * white));
+        g = clamp255((int) (g + (255 - g) * white));
+        b = clamp255((int) (b + (255 - b) * white));
+        return String.format("#%02x%02x%02x", r, g, b);
+    }
+
+    private static int clamp255(int v) {
+        return Math.max(0, Math.min(255, v));
+    }
+
     public static String schemeId() {
         return currentScheme;
     }

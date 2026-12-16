@@ -37,8 +37,6 @@ public final class SettingsPage {
     private ComboBox<String> priorityCombo;
     private ComboBox<String> windowSizeCombo;
     private ComboBox<String> authModeCombo;
-    /** 界面配色下拉框 */
-    private ComboBox<String> themeComboField;
     private ComboBox<String> ipProtocolCombo;
     private ComboBox<String> downloadSourceCombo;
     private Spinner<Integer> threadsSpinner;
@@ -283,34 +281,103 @@ public final class SettingsPage {
                 minRow, minMemSlider, memHint);
         page.getChildren().add(sectionCard("游戏内存", memBox));
 
-        // ---------- 界面配色 ----------
-        VBox themeBox = new VBox(8);
-        ComboBox<String> themeCombo = new ComboBox<>();
-        themeCombo.setMaxWidth(Double.MAX_VALUE);
-        for (String[] s : Theme.SCHEMES) themeCombo.getItems().add(s[1]);
-        themeCombo.setValue(Theme.schemeName(config.getString("theme_scheme")));
-        Label themeHint = new Label("换个颜色让界面有点变化。改完点「保存设置」，"
-                + "重启启动器后生效。");
+        // ---------- 界面配色（调色板 + 取色器，实时生效） ----------
+        VBox themeBox = new VBox(10);
+
+        String curHex = config.getString("theme_primary");
+        if (!Theme.normalizeHex(curHex)) curHex = Theme.PRIMARY;
+
+        // 取色器 + 十六进制输入 + 名称显示
+        javafx.scene.control.ColorPicker picker = new javafx.scene.control.ColorPicker(
+                javafx.scene.paint.Color.web(curHex));
+        picker.setPrefWidth(160);
+        TextField hexField = new TextField(curHex);
+        hexField.setPrefWidth(110);
+        hexField.setPromptText("#000000");
+        Label nameLabel = new Label(Theme.entryOf(curHex));
+        nameLabel.setStyle("-fx-font-size: 12.5px; -fx-font-weight: bold;"
+                + "-fx-text-fill: " + Theme.PRIMARY + ";");
+
+        // 统一入口：应用颜色并立刻生效、写进配置
+        java.util.function.Consumer<String> applyColor = hex -> {
+            if (!Theme.normalizeHex(hex)) return;
+            Theme.applyPrimary(hex);
+            config.set("theme_primary", hex)
+                    .set("theme_scheme", hex)
+                    .save();
+            nameLabel.setText(Theme.entryOf(hex));
+            Log.info("界面配色已切换为 " + Theme.entryOf(hex));
+            window.refreshTheme();
+        };
+
+        picker.setOnAction(e -> {
+            javafx.scene.paint.Color c = picker.getValue();
+            String hex = String.format("#%02x%02x%02x",
+                    (int) Math.round(c.getRed() * 255),
+                    (int) Math.round(c.getGreen() * 255),
+                    (int) Math.round(c.getBlue() * 255));
+            hexField.setText(hex);
+            applyColor.accept(hex);
+        });
+
+        // 输入 #RRGGBB 后按回车或失焦生效
+        Runnable commitHex = () -> {
+            String hex = hexField.getText() == null ? "" : hexField.getText().trim();
+            if (!hex.startsWith("#")) hex = "#" + hex;
+            if (Theme.normalizeHex(hex)) {
+                applyColor.accept(hex);
+            } else {
+                hexField.setText(Theme.PRIMARY);
+            }
+        };
+        hexField.setOnAction(e -> commitHex.run());
+        hexField.focusedProperty().addListener((o, was, now) -> {
+            if (!now) commitHex.run();
+        });
+
+        HBox pickRow = new HBox(8, new Label("自定义:"), picker, hexField, nameLabel);
+        pickRow.setAlignment(Pos.CENTER_LEFT);
+
+        // 调色板：每项显示「#RRGGBB 名称」
+        Label palTitle = new Label("调色板（点击即用）");
+        palTitle.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        javafx.scene.layout.FlowPane palette = new javafx.scene.layout.FlowPane(8, 8);
+        for (String entry : Theme.PALETTE) {
+            String hex = Theme.hexOf(entry);
+            String name = Theme.nameOf(entry);
+
+            javafx.scene.layout.Region swatch = new javafx.scene.layout.Region();
+            swatch.setPrefSize(16, 16);
+            swatch.setMinSize(16, 16);
+            swatch.setStyle("-fx-background-color: " + hex + ";"
+                    + "-fx-background-radius: 4; -fx-border-radius: 4;"
+                    + "-fx-border-color: #d0d7de;");
+
+            Label txt = new Label(hex + " " + name);
+            txt.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT + ";");
+
+            HBox chip = new HBox(5, swatch, txt);
+            chip.setAlignment(Pos.CENTER_LEFT);
+            chip.setPadding(new Insets(4, 8, 4, 6));
+            chip.setStyle("-fx-background-color: white; -fx-background-radius: 6;"
+                    + "-fx-border-color: " + Theme.BORDER_LIGHT + ";"
+                    + "-fx-border-radius: 6; -fx-cursor: hand;");
+            chip.setOnMouseClicked(e -> {
+                hexField.setText(hex);
+                picker.setValue(javafx.scene.paint.Color.web(hex));
+                applyColor.accept(hex);
+            });
+            palette.getChildren().add(chip);
+        }
+
+        Label themeHint = new Label("选好颜色立即生效，不用重启启动器。"
+                + "悬停色、亮色和背景色会根据主色自动推导。");
         themeHint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         themeHint.setWrapText(true);
 
-        HBox themePreview = new HBox(6);
-        for (String[] s : Theme.SCHEMES) {
-            javafx.scene.layout.Region dot = new javafx.scene.layout.Region();
-            dot.setPrefSize(18, 18);
-            dot.setStyle("-fx-background-color: " + s[2] + "; -fx-background-radius: 9;"
-                    + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 9;");
-            javafx.scene.control.Tooltip.install(dot,
-                    new javafx.scene.control.Tooltip(s[1]));
-            dot.setOnMouseClicked(e -> themeCombo.setValue(s[1]));
-            dot.setCursor(javafx.scene.Cursor.HAND);
-            themePreview.getChildren().add(dot);
-        }
-        themeBox.getChildren().addAll(labeledField("界面配色", themeCombo),
-                themePreview, themeHint);
+        themeBox.getChildren().addAll(pickRow, palTitle, palette, themeHint);
         page.getChildren().add(sectionCard("界面外观", themeBox));
 
-        themeComboField = themeCombo;
 
         // ---------- 高级启动选项 ----------
         VBox advBox = new VBox(10);
@@ -964,7 +1031,6 @@ public final class SettingsPage {
                 .set("launcher_visibility", visibleCombo.getValue())
                 .set("process_priority", priorityCombo.getValue())
                 .set("window_size", windowSizeCombo.getValue())
-                .set("theme_scheme", Theme.schemeIdOf(themeComboField.getValue()))
                 .set("auth_flow", authModeCombo.getValue())
                 .set("ip_preference", ipProtocolCombo.getValue())
                 .set("proxy", proxyField.getText())

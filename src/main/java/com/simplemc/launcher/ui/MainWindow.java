@@ -40,6 +40,11 @@ public final class MainWindow {
     private final java.util.Map<String, Button> navButtons = new java.util.LinkedHashMap<>();
     private String currentPage = "";
     private double dragOffsetX, dragOffsetY;
+    /** 主题刷新后的回调（由 LauncherApp 注册，用来重建各页面） */
+    private Runnable onThemeChanged;
+    /** 场景与外壳，主题实时切换时需要重新设置样式 */
+    private Scene scene;
+    private BorderPane shell;
 
     public MainWindow(Stage stage) {
         this.stage = stage;
@@ -53,13 +58,13 @@ public final class MainWindow {
         // 这样整条顶栏是统一的，不会「系统一条 + 我们一条」。
         final boolean nativeChrome = false;
 
-        BorderPane shell = new BorderPane();
+        shell = new BorderPane();
         shell.setTop(buildTitleBar());
         shell.setCenter(contentHost);
         shell.setBottom(buildProgressBar());
         root.setCenter(shell);
 
-        Scene scene = new Scene(root, 1080, 760);
+        scene = new Scene(root, 1080, 760);
         scene.getStylesheets().add("data:text/css;base64," + java.util.Base64.getEncoder()
                 .encodeToString(Theme.css().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
@@ -456,6 +461,52 @@ public final class MainWindow {
 
     public String currentPage() {
         return currentPage;
+    }
+
+    /**
+     * 主题颜色改变后刷新界面（实时生效，不用重启）。
+     *
+     * <p>做三件事：</p>
+     * <ol>
+     *   <li>重新生成样式表并替换到场景上（所有用 CSS 类的控件立即变色）</li>
+     *   <li>更新 root / shell 的背景色（这两处是内联样式）</li>
+     *   <li>调用回调重建页面（页面里大量内联颜色是创建时取的值）</li>
+     * </ol>
+     */
+    public void refreshTheme() {
+        root.setStyle("-fx-background-color: " + Theme.BG + ";");
+        if (shell != null) {
+            shell.setStyle("-fx-background-color: " + Theme.BG + ";"
+                    + "-fx-background-radius: " + (int) Theme.RADIUS + ";");
+        }
+        if (scene != null) {
+            scene.getStylesheets().setAll("data:text/css;base64,"
+                    + java.util.Base64.getEncoder().encodeToString(
+                    Theme.css().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        }
+        if (progressPercent != null) {
+            progressPercent.setStyle("-fx-font-weight: bold; -fx-text-fill: "
+                    + Theme.PRIMARY + ";");
+        }
+        if (onThemeChanged != null) {
+            try {
+                onThemeChanged.run();
+            } catch (Exception e) {
+                Log.warn("重建页面失败: " + e.getMessage());
+            }
+        }
+    }
+
+    public void setOnThemeChanged(Runnable r) {
+        this.onThemeChanged = r;
+    }
+
+    /** 清空已注册的页面（重建前调用） */
+    public void clearPages() {
+        pages.clear();
+        navButtons.clear();
+        navBox.getChildren().clear();
+        currentPage = "";
     }
 
     /** 内容区域（供页面放置） */
