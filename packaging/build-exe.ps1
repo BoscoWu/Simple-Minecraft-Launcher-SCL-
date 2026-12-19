@@ -63,7 +63,10 @@ foreach ($cand in @("python", "python3", "py")) {
 if ($pyExe) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
+    $prevEnc = $env:PYTHONIOENCODING
+    $env:PYTHONIOENCODING = "utf-8"
     & $pyExe (Join-Path $proj "packaging\vendor-py.py")
+    $env:PYTHONIOENCODING = $prevEnc
     $ErrorActionPreference = $prev
     Write-Host "    内置依赖处理结束"
     $vz = Join-Path $proj "src\main\resources\py\vendor.zip"

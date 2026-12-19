@@ -31,7 +31,17 @@ PACKAGES = [
 ]
 
 
+def _fix_stdout():
+    """Windows 控制台默认 cp1252，打印中文会 UnicodeEncodeError 直接崩掉。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main() -> int:
+    _fix_stdout()
     print("==> 准备 Python 依赖")
     if sys.version_info < (3, 10):
         print(f"    Python 版本过低（{sys.version.split()[0]}），跳过打包依赖")

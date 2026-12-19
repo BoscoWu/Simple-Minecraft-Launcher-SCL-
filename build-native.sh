@@ -37,6 +37,8 @@ mkdir -p "$INPUT" "$OUT"
 
 # 先把 minecraft-launcher-lib 等 Python 依赖打包进 resources，
 # 用户就不用联网 pip install（首次下载慢的主要原因）
+export PYTHONIOENCODING=utf-8
+
 echo "==> 准备内置 Python 依赖"
 if command -v python3 >/dev/null 2>&1; then
     python3 packaging/vendor-py.py || echo "    跳过（可选步骤）"
