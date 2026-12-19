@@ -31,6 +31,11 @@ public final class VersionManager {
     public static final String[] MIRROR_BASES = {
             "https://bmclapi2.bangbang93.com",
             "https://bmclapi.bangbang93.com",
+            // 社区兼容镜像（BMCLAPI 协议相同，直接换域名）
+            "https://mirror.hkmc.online",
+            "https://bsmmirror.hkmc.online",
+            "https://mirror.zerodream.net",
+            "https://mirror.tcotp.cn:4443",
     };
 
     public static final String MOJANG_MANIFEST =

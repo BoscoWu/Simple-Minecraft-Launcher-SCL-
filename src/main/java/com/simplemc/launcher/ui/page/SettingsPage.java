@@ -376,7 +376,9 @@ public final class SettingsPage {
         themeHint.setWrapText(true);
 
         themeBox.getChildren().addAll(pickRow, palTitle, palette, themeHint);
-        page.getChildren().add(sectionCard("界面外观", themeBox));
+        // 界面外观放到最上面（启动选项之前）";
+        javafx.scene.Node themeCard = sectionCard("界面外观", themeBox);
+        page.getChildren().add(0, themeCard);
 
 
         // ---------- 高级启动选项 ----------

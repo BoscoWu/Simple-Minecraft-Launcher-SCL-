@@ -18,8 +18,10 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-VENDOR_DIR = ROOT / "src" / "main" / "resources" / "py" / "vendor"
 VENDOR_ZIP = ROOT / "src" / "main" / "resources" / "py" / "vendor.zip"
+# 解压到 target 下，不要写进 src/main/resources —— 否则 Maven 会把
+# 解压出来的整个目录也打进 jar，白白多一份体积
+VENDOR_DIR = ROOT / "target" / "py-vendor"
 WHEELS = ROOT / "target" / "py-wheels"
 
 # 只要纯 Python 的包（--only-binary 会保证拿到 wheel）

@@ -1448,7 +1448,7 @@ public final class DownloadPage {
 
                 Platform.runLater(() -> window.setProgress(
                         "下载 " + file.filename() + "...", 0.3, ""));
-                Downloader.download(List.of(file.url()), dest, (cur, total) -> {
+                Downloader.download(Modrinth.withMirrors(file.url()), dest, (cur, total) -> {
                     double f = 0.3 + (total > 0 ? 0.7 * cur / total : 0.7);
                     Platform.runLater(() -> window.setProgress(
                             "下载 " + file.filename(), f,

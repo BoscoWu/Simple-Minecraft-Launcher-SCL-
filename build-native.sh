@@ -46,6 +46,12 @@ else
     echo "    未找到 python，跳过内置依赖"
 fi
 
+if [ -f "src/main/resources/py/vendor.zip" ]; then
+    echo "    内置 Python 依赖: OK ($(du -k src/main/resources/py/vendor.zip | cut -f1) KB)"
+else
+    echo "    WARN: 未生成 vendor.zip，用户端仍需联网安装依赖"
+fi
+
 echo "==> Maven package"
 ./mvnw -q -B -DskipTests package
 

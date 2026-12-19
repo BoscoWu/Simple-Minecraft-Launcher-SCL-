@@ -43,6 +43,13 @@ jobs:
           java-version: ${{ matrix.jdk }}
           cache: maven
 
+      # 必须有带 pip 的 Python，vendor-py.py 才能把
+      # minecraft-launcher-lib / requests 打进 jar（否则用户那边没内置依赖）
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       # ---------- Windows：单文件 exe（不用安装程序）----------
       - name: Build single exe (Windows)
         if: matrix.os == 'windows-latest'

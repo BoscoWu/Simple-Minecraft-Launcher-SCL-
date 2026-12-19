@@ -20,6 +20,28 @@ public final class Modrinth {
     private static final String API = "https://api.modrinth.com/v2";
 
     /** 内容类别 */
+    /** MCIM：Modrinth / CurseForge 文件镜像（见 https://www.mcimirror.top/） */
+    public static final String MCIM_BASE = "https://mod.mcimirror.top";
+
+    /**
+     * 给 Modrinth 文件地址补上镜像候选。
+     *
+     * <p>cdn.modrinth.com 在国内被限速得很厉害，MCIM 把同一个路径
+     * 挂在 mod.mcimirror.top 下。返回顺序：镜像在前、官方在后，
+     * 前面失败会自动落到官方。</p>
+     */
+    public static java.util.List<String> withMirrors(String url) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (url == null || url.isBlank()) return out;
+        if (url.startsWith("https://cdn.modrinth.com/")) {
+            out.add(MCIM_BASE + "/" + url.substring("https://cdn.modrinth.com/".length()));
+        } else if (url.startsWith("https://edge.forgecdn.net/")) {
+            out.add(MCIM_BASE + "/" + url.substring("https://edge.forgecdn.net/".length()));
+        }
+        if (!out.contains(url)) out.add(url);
+        return out;
+    }
+
     public enum Category {
         MOD("模组", "mod"),
         MODPACK("整合包", "modpack"),

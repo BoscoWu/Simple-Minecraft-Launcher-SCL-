@@ -54,11 +54,23 @@ if len(sys.argv) > 1:
 
 BMCLAPI = "https://bmclapi2.bangbang93.com"
 
-# 可用的国内镜像，按优选顺序。两个 BMCLAPI 端点互为备份，
-# 一个被限流（429）或挂掉时换另一个。
+# MCIM：Modrinth / CurseForge 的文件与 API 镜像
+# 域名替换规则见 https://www.mcimirror.top/ ：
+#   api.modrinth.com:<path>  -> mod.mcimirror.top/modrinth<path>
+#   cdn.modrinth.com:<path>  -> mod.mcimirror.top<path>
+#   edge.forgecdn.net:<path> -> mod.mcimirror.top<path>
+MCIM_BASE = "https://mod.mcimirror.top"
+
+# 可用的国内镜像，按优选顺序。
+# 前两个是 BMCLAPI 官方端点；后面是社区兼容镜像
+# （协议相同，直接把 bmclapi2.bangbang93.com 换成这些域名即可）。
 MIRROR_BASES = [
     "https://bmclapi2.bangbang93.com",
     "https://bmclapi.bangbang93.com",
+    "https://mirror.hkmc.online",
+    "https://bsmmirror.hkmc.online",
+    "https://mirror.zerodream.net",
+    "https://mirror.tcotp.cn:4443",
 ]
 
 NEOFORGE_MAVEN = "https://neoforged.forgecdn.net/releases"
@@ -155,10 +167,42 @@ def apply_patches(inst, requests, source, workers):
     s = source
 
     def patched_download(url, *a, **kw):
-        return _orig_download(to_mirror(url, s), *a, **kw)
+        if s == "bmclapi":
+            candidates = []
+            for base in MIRROR_BASES:
+                m = mirror_urls(url, base)
+                if m and m not in candidates:
+                    candidates.append(m)
+            if url not in candidates:
+                candidates.append(url)     # 官方兜底
+        else:
+            candidates = [to_mirror(url, s)]
+        last = None
+        for u in candidates:
+            try:
+                return _orig_download(u, *a, **kw)
+            except Exception as e:
+                last = e
+        raise last
 
     def patched_download_rt(url, *a, **kw):
-        return _orig_download_rt(to_mirror(url, s), *a, **kw)
+        if s == "bmclapi":
+            candidates = []
+            for base in MIRROR_BASES:
+                m = mirror_urls(url, base)
+                if m and m not in candidates:
+                    candidates.append(m)
+            if url not in candidates:
+                candidates.append(url)
+        else:
+            candidates = [to_mirror(url, s)]
+        last = None
+        for u in candidates:
+            try:
+                return _orig_download_rt(u, *a, **kw)
+            except Exception as e:
+                last = e
+        raise last
 
     inst.download_file = patched_download
     rt.download_file = patched_download_rt
@@ -732,9 +776,22 @@ def safe_replace(src, dst):
     raise last if last else RuntimeError("改名失败: " + dst)
 
 
+def to_mcim(url):
+    """把 Modrinth / ForgeCDN 的地址换成 MCIM 镜像地址；不可用时返回 None。"""
+    if not url:
+        return None
+    if url.startswith("https://cdn.modrinth.com/"):
+        return MCIM_BASE + "/" + url[len("https://cdn.modrinth.com/"):]
+    if url.startswith("https://api.modrinth.com/"):
+        return MCIM_BASE + "/modrinth/" + url[len("https://api.modrinth.com/"):]
+    if url.startswith("https://edge.forgecdn.net/"):
+        return MCIM_BASE + "/" + url[len("https://edge.forgecdn.net/"):]
+    return None
+
+
 def order_urls(urls):
     """
-    给下载地址排序：forgecdn 镜像优先，cdn.modrinth.com 放最后。
+    给下载地址排序：其它镜像 → MCIM → cdn.modrinth.com 最后。
 
     实测同一个文件：
       cdn.modrinth.com        1.3 MB 花了 50.9 秒（26 KB/s，被限速）
@@ -742,15 +799,27 @@ def order_urls(urls):
       edge.forgecdn.net       1.3 MB 花了  4.7 秒
     modrinth 的 CDN 在国内被限到爬，但它在清单里排第一，
     照着顺序下就会卡死，所以必须主动把镜像提到前面。
+    MCIM 是第三方 Modrinth/CurseForge 文件镜像，放在 forgecdn 之后、
+    官方 CDN 之前 —— 它不可用时请求会失败，自动轮到后面的官方地址。
     """
+    expanded = []
+    for u in urls:
+        m = to_mcim(u)
+        if m and m not in expanded:
+            expanded.append(m)
+        if u not in expanded:
+            expanded.append(u)
+
     def rank(u):
         host = u.split("/")[2].lower() if "//" in u else ""
+        if "mcimirror" in host:
+            return 2
         if "forgecdn" in host:
             return 0          # 镜像优先
         if "modrinth" in host:
             return 9          # 被限速，放最后
         return 5
-    return sorted(urls, key=rank)
+    return sorted(expanded, key=rank)
 
 
 def main():

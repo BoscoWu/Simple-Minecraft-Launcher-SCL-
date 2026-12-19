@@ -66,6 +66,12 @@ if ($pyExe) {
     & $pyExe (Join-Path $proj "packaging\vendor-py.py")
     $ErrorActionPreference = $prev
     Write-Host "    内置依赖处理结束"
+    $vz = Join-Path $proj "src\main\resources\py\vendor.zip"
+    if (Test-Path $vz) {
+        Write-Host ("    内置 Python 依赖: OK ({0:N0} KB)" -f ((Get-Item $vz).Length / 1KB))
+    } else {
+        Write-Host "    WARN: 未生成 vendor.zip，用户端仍需联网安装依赖"
+    }
 } else {
     Write-Host "    未找到带 pip 的 python，跳过内置依赖（运行时仍会自动安装）"
 }

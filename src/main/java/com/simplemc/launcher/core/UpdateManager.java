@@ -252,8 +252,13 @@ public final class UpdateManager {
      * @param newFile 下载好的新版本 exe
      */
     public static void applyAndRestart(Path newFile) throws Exception {
+        if (isMac()) {
+            applyMac(newFile);
+            return;
+        }
         if (!isWindows()) {
-            throw new IllegalStateException("当前平台为手动更新：请用新文件替换旧版本");
+            applyLinux(newFile);
+            return;
         }
         Path current = currentExe();
         if (current == null) {
@@ -309,6 +314,125 @@ public final class UpdateManager {
         new ProcessBuilder("cmd", "/c", bat.toAbsolutePath().toString())
                 .directory(Constants.APP_DIR.toFile())
                 .start();
+    }
+
+    /** shell 单引号转义：'foo'\''bar' */
+    private static String shQuote(String s) {
+        return "'" + String.valueOf(s).replace("'", "'\\''") + "'";
+    }
+
+    /**
+     * macOS：用 bash 脚本等旧进程退出后，挂载新 dmg、把里面的 .app
+     * 覆盖到当前 .app 位置，再重新打开。
+     *
+     * <p>不能用 Windows 的 exe 覆盖思路 —— macOS 的更新包是 .dmg 镜像。</p>
+     */
+    private static void applyMac(Path newFile) throws Exception {
+        Path current = currentExe();
+        if (current == null) {
+            throw new IllegalStateException("无法定位当前程序位置");
+        }
+        // 从 /Applications/SimpleMCLauncher.app/Contents/MacOS/SimpleMCLauncher
+        // 往上找 .app
+        Path app = current;
+        while (app != null && !app.getFileName().toString().endsWith(".app")) {
+            app = app.getParent();
+        }
+        if (app == null) {
+            throw new IllegalStateException("找不到应用程序包(.app)。\n"
+                    + "请手动打开下载好的 dmg，把应用拖进「应用程序」文件夹。");
+        }
+        if (app.toString().startsWith("/Volumes/")) {
+            throw new IllegalStateException("你正在从 dmg 里直接运行，无法自动更新。\n"
+                    + "请先把 " + app.getFileName()
+                    + " 拖进「应用程序」文件夹，再从那里启动后重试。");
+        }
+
+        long pid = ProcessHandle.current().pid();
+        String appPath = app.toAbsolutePath().toString();
+        String dmgPath = newFile.toAbsolutePath().toString();
+
+        // 纯 ASCII 脚本：路径用单引号包起来，避免空格/特殊字符
+        String script = macUpdateScript(pid, dmgPath, appPath);
+
+        Path scriptFile = Constants.DATA_DIR.resolve("update-macos.sh");
+        Files.createDirectories(Constants.DATA_DIR);
+        Files.writeString(scriptFile, script, java.nio.charset.StandardCharsets.UTF_8);
+        scriptFile.toFile().setExecutable(true, false);
+        Log.info("已生成 macOS 更新脚本: " + scriptFile);
+        new ProcessBuilder("/bin/bash", scriptFile.toAbsolutePath().toString()).start();
+    }
+
+    /** 生成 macOS 更新脚本（抽出来便于测试） */
+    static String macUpdateScript(long pid, String dmgPath, String appPath) {
+        String script = "#!/bin/bash\n"
+                + "PID=" + pid + "\n"
+                + "DMG=" + shQuote(dmgPath) + "\n"
+                + "APP=" + shQuote(appPath) + "\n"
+                + "while kill -0 \"$PID\" 2>/dev/null; do sleep 0.5; done\n"
+                + "MNT=$(mktemp -d)\n"
+                + "hdiutil attach -nobrowse -readonly -quiet -mountpoint \"$MNT\" \"$DMG\" || exit 1\n"
+                + "SRC=$(ls -d \"$MNT\"/*.app 2>/dev/null | head -1)\n"
+                + "if [ -z \"$SRC\" ]; then hdiutil detach \"$MNT\" -quiet; exit 1; fi\n"
+                + "TMP=$(mktemp -d)\n"
+                + "ditto \"$SRC\" \"$TMP/New.app\"\n"
+                + "hdiutil detach \"$MNT\" -quiet\n"
+                + "rm -rf \"$APP\" 2>/dev/null\n"
+                + "if [ -d \"$APP\" ]; then\n"
+                + "  osascript -e \"do shell script \\\"rm -rf '$APP'\\\" with administrator privileges\" || exit 1\n"
+                + "fi\n"
+                + "mkdir -p \"$(dirname \"$APP\")\" 2>/dev/null\n"
+                + "mv \"$TMP/New.app\" \"$APP\" 2>/dev/null || cp -R \"$TMP/New.app\" \"$APP\" 2>/dev/null\n"
+                + "if [ ! -d \"$APP\" ]; then\n"
+                + "  osascript -e \"do shell script \\\"cp -R '$TMP/New.app' '$APP'\\\" with administrator privileges\" || exit 1\n"
+                + "fi\n"
+                + "xattr -dr com.apple.quarantine \"$APP\" 2>/dev/null\n"
+                + "rm -rf \"$TMP\"\n"
+                + "open \"$APP\"\n";
+        return script;
+    }
+
+    /**
+     * Linux：用 bash 脚本等旧进程退出后，用 pkexec/sudo 安装新 .deb，
+     * 再重新启动。
+     */
+    private static void applyLinux(Path newFile) throws Exception {
+        Path current = currentExe();
+        long pid = ProcessHandle.current().pid();
+        String debPath = newFile.toAbsolutePath().toString();
+        String exePath = current == null ? "" : current.toAbsolutePath().toString();
+
+        String script = linuxUpdateScript(pid, debPath, exePath);
+
+        Path scriptFile = Constants.DATA_DIR.resolve("update-linux.sh");
+        Files.createDirectories(Constants.DATA_DIR);
+        Files.writeString(scriptFile, script, java.nio.charset.StandardCharsets.UTF_8);
+        scriptFile.toFile().setExecutable(true, false);
+        Log.info("已生成 Linux 更新脚本: " + scriptFile);
+        new ProcessBuilder("/bin/bash", scriptFile.toAbsolutePath().toString()).start();
+    }
+
+    /** 生成 Linux 更新脚本（抽出来便于测试） */
+    static String linuxUpdateScript(long pid, String debPath, String exePath) {
+        String script = "#!/bin/bash\n"
+                + "PID=" + pid + "\n"
+                + "DEB=" + shQuote(debPath) + "\n"
+                + "EXE=" + shQuote(exePath) + "\n"
+                + "while kill -0 \"$PID\" 2>/dev/null; do sleep 0.5; done\n"
+                + "if command -v pkexec >/dev/null 2>&1; then\n"
+                + "  pkexec dpkg -i \"$DEB\"\n"
+                + "elif command -v sudo >/dev/null 2>&1; then\n"
+                + "  sudo dpkg -i \"$DEB\"\n"
+                + "else\n"
+                + "  dpkg -i \"$DEB\"\n"
+                + "fi\n"
+                + "if command -v apt-get >/dev/null 2>&1; then\n"
+                + "  sudo apt-get install -f -y >/dev/null 2>&1 || true\n"
+                + "fi\n"
+                + "if [ -n \"$EXE\" ] && [ -x \"$EXE\" ]; then\n"
+                + "  nohup \"$EXE\" >/dev/null 2>&1 &\n"
+                + "fi\n";
+        return script;
     }
 
     /**
