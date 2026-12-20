@@ -1,5 +1,6 @@
 package com.simplemc.launcher.ui.page;
 
+import com.simplemc.launcher.core.FrpRunner;
 import com.simplemc.launcher.core.TunnelApi;
 import com.simplemc.launcher.ui.MainWindow;
 import com.simplemc.launcher.ui.Theme;
@@ -30,6 +31,7 @@ public final class TunnelPage {
     private final BorderPane root = new BorderPane();
     private final VBox tunnelListBox = new VBox(6);
     private final Label statusLabel = new Label("");
+    private final TextArea logArea = new TextArea();
     private ComboBox<TunnelApi.Provider> providerCombo;
     private TextField tokenField;
     private TextField userField;
@@ -130,6 +132,19 @@ public final class TunnelPage {
         VBox.setVgrow(scroll, Priority.ALWAYS);
         page.getChildren().add(scroll);
 
+        // frpc 运行日志
+        logArea.setEditable(false);
+        logArea.setWrapText(false);
+        logArea.setPrefHeight(110);
+        logArea.setStyle("-fx-font-family: 'Consolas','Courier New',monospace; -fx-font-size: 11.5px;");
+        logArea.setPromptText("frpc 输出会显示在这里");
+        Button stopAll = new Button("停止全部隧道");
+        stopAll.getStyleClass().add("btn-gray");
+        stopAll.setOnAction(e -> {
+            FrpRunner.stopAll();
+            setStatus("已停止全部隧道", false);
+        });
+        page.getChildren().addAll(logArea, stopAll);
         Label hint = new Label("提示：创建隧道只改面板配置；实际转发需要 frpc，"
                 + "这里会给出连接地址和端口。");
         hint.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
@@ -277,8 +292,56 @@ public final class TunnelPage {
             row.getChildren().add(del);
 
             row.getChildren().add(0, name);
+            String key = providerCombo.getValue().name() + "-" + t.id;
+            boolean running = FrpRunner.isRunning(key);
+            Button start = new Button(running ? "停止" : "启动");
+            start.getStyleClass().add(running ? "btn-danger" : "btn-primary");
+            start.setStyle("-fx-padding: 3 10 3 10; -fx-font-size: 12px;");
+            start.setOnAction(e -> {
+                if (FrpRunner.isRunning(key)) {
+                    FrpRunner.stop(key);
+                    setStatus("已停止 " + t.name, false);
+                    renderTunnels(tunnels);
+                } else {
+                    doStart(t);
+                }
+            });
+            row.getChildren().add(0, start);
             tunnelListBox.getChildren().add(row);
         }
+    }
+
+    private void appendLog(String line) {
+        logArea.appendText(line + "\n");
+    }
+
+    /** 真正启动 frpc */
+    private void doStart(TunnelApi.Tunnel t) {
+        TunnelApi.Provider p = providerCombo.getValue();
+        String tok = token();
+        String key = p.name() + "-" + t.id;
+        setStatus("正在获取配置并启动 " + t.name + " ...", false);
+        CompletableFuture.runAsync(() -> {
+            try {
+                String cfg = TunnelApi.config(p, tok, t);
+                appendLogPlatform("[系统] 启动隧道 " + t.name + "，配置 " + cfg.length() + " 字符");
+                FrpRunner.start(key, cfg, line -> Platform.runLater(() -> appendLog(line)));
+                Platform.runLater(() -> {
+                    setStatus("已启动: " + t.name, false);
+                    doLoad();
+                });
+            } catch (Exception ex) {
+                Log.warn("启动隧道失败: " + ex.getMessage());
+                Platform.runLater(() -> {
+                    appendLog("[系统] 启动失败: " + friendly(ex));
+                    setStatus("启动失败: " + friendly(ex), true);
+                });
+            }
+        });
+    }
+
+    private void appendLogPlatform(String line) {
+        Platform.runLater(() -> appendLog(line));
     }
 
     private void doCreate() {

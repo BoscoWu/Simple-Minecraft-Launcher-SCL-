@@ -59,6 +59,9 @@ public final class HomePage {
     private AccountManager.Session premiumSession;
     /** 第三方（外置）登录账号，null 表示没用 */
     private com.simplemc.launcher.core.YggdrasilAuth.Account thirdPartyAccount;
+    /** 档案管理窗口（登录完要刷新它） */
+    private javafx.scene.control.Dialog<?> profileDialog;
+    private VBox profileListBox;
     /** 定时检查登录状态的计时器 */
     private javafx.animation.Timeline sessionTimer;
     /** 会话检查是否正在跑，避免重复 */
@@ -934,7 +937,13 @@ public final class HomePage {
         dlg.show();
     }
 
-    private void rebuildProfileRows(VBox list, javafx.scene.control.Dialog<Void> dlg) {
+    private void refreshProfileManager() {
+        if (profileDialog != null && profileDialog.isShowing() && profileListBox != null) {
+            rebuildProfileRows(profileListBox, profileDialog);
+        }
+    }
+
+    private void rebuildProfileRows(VBox list, javafx.scene.control.Dialog<?> dlg) {
         list.getChildren().clear();
         String selectedId = com.simplemc.launcher.core.AccountStore.selectedId();
         for (com.simplemc.launcher.core.AccountStore.Entry e
@@ -1044,11 +1053,17 @@ public final class HomePage {
 
     /** 新建档案 - 选择验证类型；返回是否真的新建了 */
     private boolean showNewProfileDialog() {
-        javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
+        javafx.scene.control.Dialog<javafx.scene.control.ButtonType> dlg =
+                new javafx.scene.control.Dialog<>();
         dlg.setTitle("新建档案");
         dlg.initOwner(window.stage());
+
+        // 「继续」放到对话框自己的按钮栏里，和「取消」并排对齐
+        javafx.scene.control.ButtonType contType =
+                new javafx.scene.control.ButtonType("继续",
+                        javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
         dlg.getDialogPane().getButtonTypes().setAll(
-                javafx.scene.control.ButtonType.CANCEL);
+                contType, javafx.scene.control.ButtonType.CANCEL);
 
         Label title = new Label("新建档案 - 选择验证类型");
         title.setStyle("-fx-font-size: 17px; -fx-font-weight: bold; -fx-text-fill: "
@@ -1057,9 +1072,9 @@ public final class HomePage {
         title.setAlignment(Pos.CENTER_LEFT);
 
         javafx.scene.control.ToggleGroup group = new javafx.scene.control.ToggleGroup();
-        RadioButton rPremium = new RadioButton("🛡  正版验证");
-        RadioButton rThird = new RadioButton("🔗  第三方验证");
-        RadioButton rOffline = new RadioButton("🎮  离线验证");
+        RadioButton rPremium = new RadioButton("正版验证");
+        RadioButton rThird = new RadioButton("第三方验证");
+        RadioButton rOffline = new RadioButton("离线验证");
         for (RadioButton rb : new RadioButton[]{rPremium, rThird, rOffline}) {
             rb.setToggleGroup(group);
             rb.setStyle("-fx-font-size: 13px; -fx-padding: 10 12 10 12;"
@@ -1070,29 +1085,24 @@ public final class HomePage {
         }
         rOffline.setSelected(true);
 
-        Button cont = new Button("继续");
-        cont.getStyleClass().add("btn-primary");
-        boolean[] created = {false};
-        cont.setOnAction(ev -> {
-            dlg.close();
-            if (rPremium.isSelected()) {
-                doPremiumLogin();
-                created[0] = true;
-            } else if (rThird.isSelected()) {
-                doThirdPartyLogin();
-                created[0] = true;
-            } else {
-                doOfflineLogin();
-                created[0] = true;
-            }
-        });
-
-        VBox box = new VBox(8, title, rPremium, rThird, rOffline, cont);
+        VBox box = new VBox(8, title, rPremium, rThird, rOffline);
         box.setPadding(new Insets(12, 8, 6, 8));
         box.setPrefWidth(330);
         dlg.getDialogPane().setContent(box);
-        dlg.showAndWait();
-        return created[0];
+
+        java.util.Optional<javafx.scene.control.ButtonType> res = dlg.showAndWait();
+        if (res.isEmpty() || res.get() != contType) return false;
+
+        // 等「新建档案」窗口彻底关掉后再开下一个对话框，
+        // 否则嵌套 showAndWait 会把新对话框的内容盖掉（之前出现空白窗口）
+        boolean premium = rPremium.isSelected();
+        boolean third = rThird.isSelected();
+        Platform.runLater(() -> {
+            if (premium) doPremiumLogin();
+            else if (third) doThirdPartyLogin();
+            else doOfflineLogin();
+        });
+        return true;
     }
 
     /** 离线验证：输入名字新建 / 切换离线档案 */
@@ -1703,7 +1713,9 @@ public final class HomePage {
                 config.save();
                 refreshVersionLabel();
                 Log.info("已选择实例: " + id + " (" + display + ") @ " + e.dir());
-                renderInstanceList(listBox, entries, keyword);
+                // 选完就回到启动页，不再停在实例选择界面
+                window.closeOverlay();
+                window.switchTo("启动");
             });
 
             listBox.getChildren().add(item);

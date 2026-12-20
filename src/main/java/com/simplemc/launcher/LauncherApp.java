@@ -154,15 +154,15 @@ public class LauncherApp extends Application {
             server.refreshServerList();
         });
 
-        SettingsPage settings = new SettingsPage(window, config);
-        window.addPage("设置", () -> {
-            window.contentHost().getChildren().setAll(settings.root());
-        });
-
         com.simplemc.launcher.ui.page.TunnelPage tunnel =
                 new com.simplemc.launcher.ui.page.TunnelPage(window, config);
         window.addPage("内网穿透", () -> {
             window.contentHost().getChildren().setAll(tunnel.root());
+        });
+
+        SettingsPage settings = new SettingsPage(window, config);
+        window.addPage("设置", () -> {
+            window.contentHost().getChildren().setAll(settings.root());
         });
 
         window.switchTo(initialPage);
@@ -197,6 +197,10 @@ public class LauncherApp extends Application {
 
     @Override
     public void stop() {
+        try {
+            com.simplemc.launcher.core.FrpRunner.stopAll();
+        } catch (Exception ignored) {
+        }
         Log.info("启动器退出");
     }
 }

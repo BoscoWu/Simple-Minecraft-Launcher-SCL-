@@ -53,6 +53,7 @@ public final class TunnelApi {
         public String name = "";
         public String type = "tcp";
         public String nodeName = "";
+        public String nodeId = "";
         public String connectAddress = "";
         public int localPort;
         public int remotePort;
@@ -72,6 +73,9 @@ public final class TunnelApi {
         public String id = "";
         public String name = "";
         public String comment = "";
+        /** 节点连接地址和端口（OpenFRP 拼 frpc 配置用） */
+        public String host = "";
+        public int port = 0;
 
         @Override
         public String toString() {
@@ -229,6 +233,7 @@ public final class TunnelApi {
                     t.localPort = number(n, "localPort");
                     t.remotePort = number(n, "remotePort");
                     t.nodeName = text(n, "friendlyNode", "nodeName");
+                    t.nodeId = text(n, "nid", "nodeId", "node_id");
                     t.connectAddress = text(n, "connectAddress");
                     t.online = bool(n, "online");
                     t.disabled = !bool(n, "status");
@@ -287,6 +292,8 @@ public final class TunnelApi {
                     x.id = text(n, "id");
                     x.name = text(n, "name");
                     x.comment = text(n, "comments", "description");
+                    x.host = text(n, "hostname", "host");
+                    x.port = number(n, "port");
                     out.add(x);
                 }
             }
@@ -314,6 +321,93 @@ public final class TunnelApi {
             }
         }
         return out;
+    }
+
+    // ---------------- frpc 配置 ----------------
+
+    /**
+     * 取某条隧道的 frpc 配置文本（TOML）。
+     *
+     * <p>三家获取方式不同：</p>
+     * <ul>
+     *   <li>MSL Frp：GET /api/frp/getTunnelConfig?id=..&amp;format=toml</li>
+     *   <li>ME Frp：POST /auth/proxy/config {proxyId, format:"toml"}</li>
+     *   <li>OpenFRP：没有配置接口，按面板字段自行拼一份 TOML</li>
+     * </ul>
+     */
+    public static String config(Provider p, String token, Tunnel t) throws Exception {
+        switch (p) {
+            case MEFRP -> {
+                JsonNode r = Http.postJson(p.base + "/auth/proxy/config",
+                        Map.of("proxyId", toInt(t.id), "format", "toml"),
+                        authHeader(p, token), Duration.ofSeconds(20));
+                checkOk(p, r, "获取隧道配置");
+                String cfg = r.path("data").path("config").asText("");
+                if (cfg.isBlank()) {
+                    throw new IllegalStateException(p.label + " 没有返回配置内容");
+                }
+                return cfg;
+            }
+            case MSLFRP -> {
+                String url = p.base + "/api/frp/getTunnelConfig?id=" + t.id
+                        + "&userToken=" + java.net.URLEncoder.encode(token == null ? "" : token,
+                        java.nio.charset.StandardCharsets.UTF_8)
+                        + "&format=toml";
+                HttpResponse<byte[]> resp = Http.get(url, Duration.ofSeconds(20),
+                        authHeader(p, token));
+                String body = new String(resp.body(), java.nio.charset.StandardCharsets.UTF_8).trim();
+                if (resp.statusCode() != 200) {
+                    throw new IllegalStateException("获取隧道配置失败：HTTP " + resp.statusCode());
+                }
+                if (body.startsWith("{")) {
+                    JsonNode r = Http.MAPPER.readTree(body);
+                    checkOk(p, r, "获取隧道配置");
+                    String cfg = text(r.path("data"), "config", "content", "toml");
+                    if (cfg.isBlank()) cfg = r.path("data").isTextual() ? r.path("data").asText() : "";
+                    if (cfg.isBlank()) {
+                        throw new IllegalStateException(p.label + " 没有返回配置内容");
+                    }
+                    return cfg;
+                }
+                if (body.isBlank()) {
+                    throw new IllegalStateException(p.label + " 没有返回配置内容");
+                }
+                return body;
+            }
+            default -> {
+                // OpenFRP：面板没有配置接口，按隧道 + 节点信息拼 TOML
+                String host = "";
+                int port = 0;
+                List<Node> nodes = nodes(p, token);
+                for (Node n : nodes) {
+                    if (n.name.equals(t.nodeName) || n.id.equals(t.nodeId)) {
+                        host = n.host;
+                        port = n.port;
+                        break;
+                    }
+                }
+                if (host.isBlank() || host.contains("无权")) {
+                    throw new IllegalStateException(
+                            "OpenFRP 不公开节点连接地址，无法自动启动。\n"
+                                    + "请在 OpenFRP 官方面板/客户端里启动这条隧道。");
+                }
+                StringBuilder sb = new StringBuilder();
+                sb.append("serverAddr = \"").append(host).append("\"\n");
+                sb.append("serverPort = ").append(port > 0 ? port : 7000).append("\n");
+                sb.append("auth.method = \"token\"\n");
+                sb.append("auth.token = \"").append(tomlEscape(token)).append("\"\n");
+                sb.append("[[proxies]]\n");
+                sb.append("name = \"").append(tomlEscape(t.name)).append("\"\n");
+                sb.append("type = \"")
+                        .append(t.type == null || t.type.isBlank() ? "tcp" : t.type).append("\"\n");
+                sb.append("localIP = \"127.0.0.1\"\n");
+                sb.append("localPort = ").append(t.localPort).append("\n");
+                if (t.remotePort > 0) {
+                    sb.append("remotePort = ").append(t.remotePort).append("\n");
+                }
+                return sb.toString();
+            }
+        }
     }
 
     // ---------------- 创建 / 删除 ----------------
@@ -394,6 +488,10 @@ public final class TunnelApi {
                     Map.of("id", id));
         }
         checkOk(p, r, "删除隧道");
+    }
+
+    private static String tomlEscape(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private static int toInt(String s) {
