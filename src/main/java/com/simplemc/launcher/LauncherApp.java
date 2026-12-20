@@ -159,6 +159,12 @@ public class LauncherApp extends Application {
             window.contentHost().getChildren().setAll(settings.root());
         });
 
+        com.simplemc.launcher.ui.page.TunnelPage tunnel =
+                new com.simplemc.launcher.ui.page.TunnelPage(window, config);
+        window.addPage("内网穿透", () -> {
+            window.contentHost().getChildren().setAll(tunnel.root());
+        });
+
         window.switchTo(initialPage);
         Log.info("界面加载完成");
 

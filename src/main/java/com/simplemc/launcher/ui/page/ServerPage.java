@@ -36,6 +36,7 @@ public final class ServerPage {
     private final TextField commandInput = new TextField();
 
     private ComboBox<String> typeCombo;
+    private ComboBox<String> versionCombo;
     private TextField versionField;
     private TextField memField;
 
@@ -64,16 +65,21 @@ public final class ServerPage {
 
         installRow.getChildren().add(new Label("类型:"));
         typeCombo = new ComboBox<>();
-        typeCombo.getItems().addAll("vanilla", "paper", "purpur", "fabric");
+        typeCombo.getItems().addAll("vanilla", "paper", "purpur", "spigot", "leaves",
+                "fabric", "quilt", "folia", "velocity", "bungeecord");
         typeCombo.setValue("paper");
         typeCombo.setPrefWidth(110);
         installRow.getChildren().add(typeCombo);
 
         installRow.getChildren().add(new Label("版本:"));
+        versionCombo = new ComboBox<>();
+        versionCombo.setEditable(true);
+        versionCombo.setPromptText("如 1.21.1");
+        versionCombo.setPrefWidth(150);
         versionField = new TextField();
-        versionField.setPromptText("如 1.21.1");
-        versionField.setPrefWidth(120);
-        installRow.getChildren().add(versionField);
+        versionField.setVisible(false);
+        versionField.setManaged(false);
+        installRow.getChildren().add(versionCombo);
 
         installRow.getChildren().add(new Label("内存:"));
         memField = new TextField("2G");
@@ -151,7 +157,57 @@ public final class ServerPage {
 
         root.setCenter(page);
 
+        // 类型变化时从 MSL 拉取可用 MC 版本
+        typeCombo.valueProperty().addListener((o, oldV, newV) -> loadVersions(newV));
+        loadVersions(typeCombo.getValue());
+
+        // MSL 使用规范要求：界面注明「本服务由MSL开服器提供」并带上 Logo 和官网
+        HBox credit = new HBox(6);
+        credit.setAlignment(Pos.CENTER_LEFT);
+        try {
+            javafx.scene.image.ImageView logo = new javafx.scene.image.ImageView(
+                    new javafx.scene.image.Image("https://www.mslmc.net/logo.png", true));
+            logo.setFitHeight(18);
+            logo.setPreserveRatio(true);
+            credit.getChildren().add(logo);
+        } catch (Exception ignored) {
+        }
+        Label creditText = new Label("本服务由 MSL 开服器提供  ·  www.mslmc.net");
+        creditText.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        creditText.setCursor(javafx.scene.Cursor.HAND);
+        creditText.setOnMouseClicked(e -> {
+            try {
+                java.awt.Desktop.getDesktop().browse(
+                        java.net.URI.create("https://www.mslmc.net"));
+            } catch (Exception ignored) {
+            }
+        });
+        credit.getChildren().add(creditText);
+        page.getChildren().add(credit);
+
         refreshServerList();
+    }
+
+    /** 从 MSL 镜像拉取该服务端支持的 MC 版本列表 */
+    private void loadVersions(String type) {
+        if (type == null || type.isBlank()) return;
+        versionCombo.getItems().clear();
+        CompletableFuture.runAsync(() -> {
+            try {
+                com.simplemc.launcher.core.MslApi.MirrorInfo info =
+                        com.simplemc.launcher.core.MslApi.info(type);
+                Platform.runLater(() -> {
+                    if (!type.equals(typeCombo.getValue())) return;
+                    versionCombo.getItems().setAll(info.versions());
+                    if (!info.versions().isEmpty()
+                            && versionCombo.getEditor().getText().isBlank()) {
+                        versionCombo.setValue(info.versions().get(0));
+                    }
+                });
+            } catch (Exception e) {
+                Log.warn("拉取 MSL 版本列表失败(" + type + "): " + e.getMessage());
+            }
+        });
     }
 
     // ---------------- 列表 ----------------
@@ -196,7 +252,7 @@ public final class ServerPage {
 
     private void doInstall() {
         String type = typeCombo.getValue();
-        String version = versionField.getText().trim();
+        String version = versionCombo.getEditor().getText().trim();
         String mem = memField.getText().trim();
         if (version.isBlank()) {
             alert(Alert.AlertType.WARNING, "请输入服务器版本（如 1.21.1）");

@@ -57,6 +57,8 @@ public final class HomePage {
     private AccountManager.Account account;
     /** 正版登录会话（MinecraftAuth 的 JavaAuthManager），离线时 null */
     private AccountManager.Session premiumSession;
+    /** 第三方（外置）登录账号，null 表示没用 */
+    private com.simplemc.launcher.core.YggdrasilAuth.Account thirdPartyAccount;
     /** 定时检查登录状态的计时器 */
     private javafx.animation.Timeline sessionTimer;
     /** 会话检查是否正在跑，避免重复 */
@@ -177,7 +179,10 @@ public final class HomePage {
         Button premiumBtn = new Button("正版登录");
         premiumBtn.getStyleClass().add("btn-primary");
         premiumBtn.setOnAction(e -> doPremiumLogin());
-        loginBtns.getChildren().addAll(offlineBtn, premiumBtn);
+        Button thirdBtn = new Button("第三方登录");
+        thirdBtn.getStyleClass().add("btn-primary");
+        thirdBtn.setOnAction(e -> doThirdPartyLogin());
+        loginBtns.getChildren().addAll(offlineBtn, premiumBtn, thirdBtn);
         sidebar.getChildren().add(loginBtns);
 
         // 登录状态：显示在头像上方，一眼能看出现在是什么身份
@@ -298,6 +303,9 @@ public final class HomePage {
         // 正版会话能用就用它，别用离线账户把令牌覆盖掉
         String premiumName = premiumNameOrNull();
         boolean premium = premiumName != null;
+        boolean third = !premium && thirdPartyAccount != null
+                && thirdPartyAccount.username != null
+                && !thirdPartyAccount.username.isBlank();
 
         if (premium) {
             name = premiumName;
@@ -307,18 +315,24 @@ public final class HomePage {
                 account = AccountManager.offline(premiumName);
                 account.kind = "正版";
             }
+        } else if (third) {
+            name = thirdPartyAccount.username;
+            account = AccountManager.offline(name);
+            account.uuid = thirdPartyAccount.uuid;
+            account.accessToken = thirdPartyAccount.accessToken;
+            account.kind = "第三方";
         } else {
             account = AccountManager.offline(name);
             account.kind = mode.isBlank() ? "离线" : mode;
         }
 
-        // ---- 玩家名：正版只读，离线可编辑 ----
-        // 正版名字由微软账户决定，改了也只会和服务端不匹配，所以直接隐藏输入框
-        playerNameField.setVisible(!premium);
-        playerNameField.setManaged(!premium);
-        playerNameReadOnly.setVisible(premium);
-        playerNameReadOnly.setManaged(premium);
-        if (premium) {
+        // ---- 玩家名：正版/第三方只读，离线可编辑 ----
+        boolean fixed = premium || third;
+        playerNameField.setVisible(!fixed);
+        playerNameField.setManaged(!fixed);
+        playerNameReadOnly.setVisible(fixed);
+        playerNameReadOnly.setManaged(fixed);
+        if (fixed) {
             playerNameReadOnly.setText(name);
         } else if (!playerNameField.isFocused()) {
             playerNameField.setText(name);
@@ -326,8 +340,8 @@ public final class HomePage {
 
         // ---- 头像上方的状态 ----
         long leftMs = premium ? AccountManager.remainingMs(premiumSession) : 0;
-        playerStatus.setText(statusText(premium, name, leftMs));
-        playerStatus.setStyle(premium
+        playerStatus.setText(third ? "第三方登录" : statusText(premium, name, leftMs));
+        playerStatus.setStyle(fixed
                 ? "-fx-text-fill: #1b7f3b; -fx-font-size: 11.5px; -fx-font-weight: bold;"
                 : "-fx-text-fill: " + Theme.TEXT_MUTED + "; -fx-font-size: 11.5px;");
         loadAvatar(name);
@@ -450,6 +464,8 @@ public final class HomePage {
     private void useOfflineName() {
         premiumSession = null;
         AccountManager.clearSession();
+        thirdPartyAccount = null;
+        com.simplemc.launcher.core.YggdrasilAuth.clear();
         config.set("auth_mode", "离线").save();
         refreshAccount();
         if (playerNameField != null && playerNameField.isVisible()) {
@@ -457,6 +473,88 @@ public final class HomePage {
             playerNameField.selectAll();
         }
         Log.info("已切换为离线模式");
+    }
+
+    /**
+     * 第三方（外置）登录：Yggdrasil 皮肤站，如 LittleSkin。
+     *
+     * <p>填 API 根地址（皮肤站首页会告诉你是哪个，例如
+     * {@code https://littleskin.cn/api/yggdrasil}）+ 邮箱 + 密码。</p>
+     */
+    private void doThirdPartyLogin() {
+        javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
+        dlg.setTitle("第三方登录（外置验证）");
+        dlg.initOwner(window.stage());
+        dlg.getDialogPane().getButtonTypes().setAll(
+                javafx.scene.control.ButtonType.CANCEL);
+
+        TextField apiField = new TextField(config.getString("thirdparty_api"));
+        if (apiField.getText() == null || apiField.getText().isBlank()) {
+            apiField.setText("https://littleskin.cn/api/yggdrasil");
+        }
+        apiField.setPromptText("https://littleskin.cn/api/yggdrasil");
+        TextField emailField = new TextField();
+        emailField.setPromptText("邮箱或用户名");
+        PasswordField passField = new PasswordField();
+        passField.setPromptText("密码");
+
+        Label tip = new Label("支持所有兼容 Yggdrasil 的皮肤站（LittleSkin、Blessing Skin 等）。\n"
+                + "只填皮肤站首页也行，会自动补上 /api/yggdrasil。");
+        tip.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        tip.setWrapText(true);
+
+        Label status = new Label("");
+        status.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        status.setWrapText(true);
+
+        Button login = new Button("登录");
+        login.getStyleClass().add("btn-primary");
+
+        VBox box = new VBox(8,
+                new Label("验证服务器地址:"), apiField,
+                new Label("邮箱/用户名:"), emailField,
+                new Label("密码:"), passField,
+                tip, login, status);
+        box.setPadding(new Insets(10, 4, 4, 4));
+        box.setPrefWidth(420);
+        dlg.getDialogPane().setContent(box);
+
+        login.setOnAction(e -> {
+            String api = apiField.getText();
+            String email = emailField.getText();
+            String pw = passField.getText();
+            status.setText("正在登录...");
+            status.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+            CompletableFuture.runAsync(() -> {
+                try {
+                    com.simplemc.launcher.core.YggdrasilAuth.Account acc =
+                            com.simplemc.launcher.core.YggdrasilAuth.authenticate(api, email, pw);
+                    Platform.runLater(() -> {
+                        thirdPartyAccount = acc;
+                        config.set("thirdparty_api", acc.apiRoot)
+                                .set("username", acc.username)
+                                .set("auth_mode", "第三方")
+                                .save();
+                        // 第三方登录优先于正版/离线
+                        premiumSession = null;
+                        AccountManager.clearSession();
+                        dlg.close();
+                        refreshAccount();
+                        window.setStatus("第三方登录成功: " + acc.username);
+                    });
+                } catch (Exception ex) {
+                    Log.warn("第三方登录失败: " + ex.getMessage());
+                    Platform.runLater(() -> {
+                        String msg = ex.getMessage();
+                        status.setText("登录失败: " + (msg == null || msg.isBlank()
+                                ? ex.getClass().getSimpleName() : msg));
+                        status.setStyle("-fx-font-size: 12px; -fx-text-fill: "
+                                + Theme.DANGER + ";");
+                    });
+                }
+            });
+        });
+        dlg.showAndWait();
     }
 
     /**
@@ -724,6 +822,13 @@ public final class HomePage {
 
     /** 启动时恢复上次保存的登录会话 */
     private void restorePremiumSession() {
+        // 第三方（外置）登录
+        com.simplemc.launcher.core.YggdrasilAuth.Account third =
+                com.simplemc.launcher.core.YggdrasilAuth.load();
+        if (third != null) {
+            thirdPartyAccount = third;
+            Platform.runLater(this::refreshAccount);
+        }
         if (!"正版".equals(config.getString("auth_mode"))) return;
         CompletableFuture.runAsync(() -> {
             AccountManager.Session loaded = AccountManager.loadSession();
@@ -813,6 +918,27 @@ public final class HomePage {
                 : AccountManager.offlineUuid(opt.username);
         opt.accessToken = account != null && account.isPremium()
                 ? account.accessToken : "0";
+
+        // 第三方（外置）登录：注入 authlib-injector，最多等 12 秒
+        if (thirdPartyAccount != null && thirdPartyAccount.username != null
+                && !thirdPartyAccount.username.isBlank()) {
+            opt.username = thirdPartyAccount.username;
+            opt.uuid = thirdPartyAccount.uuid;
+            opt.accessToken = thirdPartyAccount.accessToken;
+            opt.thirdParty = true;
+            try {
+                opt.authlibJar = com.simplemc.launcher.core.YggdrasilAuth
+                        .ensureInjector().toAbsolutePath().toString();
+                opt.authlibServer = thirdPartyAccount.apiRoot;
+                opt.authlibPrefetched = com.simplemc.launcher.core.YggdrasilAuth
+                        .prefetched(thirdPartyAccount);
+                Log.info("第三方登录: " + thirdPartyAccount.username
+                        + " @ " + thirdPartyAccount.apiRoot);
+            } catch (Exception e) {
+                Log.warn("准备 authlib-injector 失败: " + e.getMessage());
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            }
+        }
 
         // 实例级覆盖优先，没有就用全局设置
         var iopts = com.simplemc.launcher.core.InstanceMeta.options(config, mcDir, versionId);

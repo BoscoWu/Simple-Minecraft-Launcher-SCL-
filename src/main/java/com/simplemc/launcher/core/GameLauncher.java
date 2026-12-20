@@ -31,6 +31,12 @@ public final class GameLauncher {
         public int minMemMb = 1024;
         public String jvmArgs = "";
         public String gameArgs = "";
+        /** 第三方（外置）登录：authlib-injector 路径、验证服务器地址、预取元数据 */
+        public String authlibJar = "";
+        public String authlibServer = "";
+        public String authlibPrefetched = "";
+        /** 第三方账号的 userType 用 mojang */
+        public boolean thirdParty = false;
         public String windowTitle = "Minecraft";
         public boolean demo = false;
         /**
@@ -103,7 +109,7 @@ public final class GameLauncher {
         vars.put("auth_uuid", opt.uuid);
         vars.put("auth_access_token", opt.accessToken);
         vars.put("auth_session", opt.accessToken);
-        vars.put("user_type", "msa");
+        vars.put("user_type", opt.thirdParty ? "mojang" : "msa");
         vars.put("version_type", versionType);
         vars.put("user_properties", "{}");
         vars.put("library_directory", libDir);
@@ -196,6 +202,18 @@ public final class GameLauncher {
             }
         }
 
+        // 第三方（外置）登录：注入 authlib-injector
+        if (opt.authlibJar != null && !opt.authlibJar.isBlank()
+                && opt.authlibServer != null && !opt.authlibServer.isBlank()) {
+            cmd.add("-javaagent:" + opt.authlibJar + "=" + opt.authlibServer);
+            String prefetched = opt.authlibPrefetched;
+            if (prefetched != null && !prefetched.isBlank()) {
+                cmd.add("-Dauthlibinjector.yggdrasil.prefetched=" + prefetched);
+            }
+            // 不要用官方验证服务器，否则外置登录会被踢掉
+            cmd.add("-Dauthlibinjector.mojang.disable=true");
+        }
+
         // 6. main class
         String mainClass = vjson.path("mainClass").asText("");
         if (mainClass.isBlank()) {
@@ -218,7 +236,7 @@ public final class GameLauncher {
             cmd.add("--assetIndex"); cmd.add(assetIndex);
             cmd.add("--uuid"); cmd.add(opt.uuid);
             cmd.add("--accessToken"); cmd.add(opt.accessToken);
-            cmd.add("--userType"); cmd.add("msa");
+            cmd.add("--userType"); cmd.add(opt.thirdParty ? "mojang" : "msa");
             cmd.add("--versionType"); cmd.add(versionType);
         }
 

@@ -24,8 +24,9 @@ import java.util.function.Consumer;
 public final class ServerManager {
 
     public enum ServerType {
-        VANILLA("vanilla"), PAPER("paper"), PURPUR("purpur"),
-        FABRIC("fabric"), FORGE("forge"), NEOFORGE("neoforge");
+        VANILLA("vanilla"), PAPER("paper"), PURPUR("purpur"), SPIGOT("spigot"),
+        LEAVES("leaves"), FABRIC("fabric"), QUILT("quilt"), FOLIA("folia"),
+        VELOCITY("velocity"), BUNGEECORD("bungeecord");
         public final String id;
         ServerType(String id) { this.id = id; }
         public static ServerType of(String s) {
@@ -95,45 +96,24 @@ public final class ServerManager {
         Path dir = serverDir(id);
         Files.createDirectories(dir);
 
-        String jarName;
-        Path jarPath;
+        String jarName = type.id + "-" + mcVersion + ".jar";
+        Path jarPath = dir.resolve(jarName);
 
-        switch (type) {
-            case PAPER -> {
-                String url = paperDownloadUrl(mcVersion);
-                jarName = "paper-" + mcVersion + "-latest.jar";
-                jarPath = dir.resolve(jarName);
-                stage.accept("下载 Paper 服务端...");
-                Downloader.download(List.of(url), jarPath, null, null);
+        // 所有服务端都走 MSL 镜像 API（v4）：
+        //   GET /download/server/{server}/{version} → { url, sha256? }
+        // 拿到的地址带校验值就校验，没有就跳过。
+        MslApi.DownloadInfo dl = MslApi.download(type.id, mcVersion);
+        Log.info("MSL 服务端下载地址: " + dl.url());
+        stage.accept("正在从 MSL 镜像下载 " + type.id + " " + mcVersion + " ...");
+        Downloader.download(List.of(dl.url()), jarPath, null, null);
+        if (dl.sha256() != null && !dl.sha256().isBlank()) {
+            String got = sha256(jarPath);
+            if (!got.equalsIgnoreCase(dl.sha256())) {
+                Files.deleteIfExists(jarPath);
+                throw new java.io.IOException("SHA256 校验失败: 期望 "
+                        + dl.sha256() + " 实际 " + got);
             }
-            case PURPUR -> {
-                String url = "https://api.purpurmc.org/v2/purpur/" + mcVersion + "/latest/download";
-                jarName = "purpur-" + mcVersion + ".jar";
-                jarPath = dir.resolve(jarName);
-                stage.accept("下载 Purpur 服务端...");
-                Downloader.download(List.of(url), jarPath, null, null);
-            }
-            case FABRIC -> {
-                String[] info = fabricServerInfo(mcVersion);
-                String url = info[0];
-                jarName = info[1];
-                jarPath = dir.resolve(jarName);
-                stage.accept("下载 Fabric 服务端...");
-                Downloader.download(List.of(url), jarPath, null, null);
-            }
-            case VANILLA -> {
-                String url = vanilllaServerUrl(mcVersion);
-                jarName = "server-" + mcVersion + ".jar";
-                jarPath = dir.resolve(jarName);
-                stage.accept("下载原版服务端...");
-                Downloader.download(List.of(url), jarPath, null, null);
-            }
-            case FORGE, NEOFORGE -> {
-                stage.accept("Forge/NeoForge 服务端安装器较复杂，正在准备...");
-                jarPath = installForgeServer(type, mcVersion, dir, stage);
-                jarName = jarPath.getFileName().toString();
-            }
-            default -> throw new IllegalStateException("不支持的服务端类型");
+            Log.info("SHA256 校验通过");
         }
 
         // 写 eula.txt（默认 false，首次启动时由界面询问）
@@ -187,105 +167,19 @@ public final class ServerManager {
         }
     }
 
-    /** Paper 下载地址 */
-    private String paperDownloadUrl(String mcVersion) throws Exception {
-        JsonNode builds = Http.fetchJson(
-                "https://api.papermc.io/v2/projects/paper/versions/" + mcVersion + "/builds",
-                Duration.ofSeconds(25), null);
-        JsonNode arr = builds.path("builds");
-        if (!arr.isArray() || arr.isEmpty()) {
-            throw new IllegalStateException("Paper 没有 " + mcVersion + " 的构建");
-        }
-        JsonNode last = arr.get(arr.size() - 1);
-        int build = last.path("build").asInt();
-        String jar = last.path("downloads").path("application").path("name").asText();
-        return "https://api.papermc.io/v2/projects/paper/versions/"
-                + mcVersion + "/builds/" + build + "/downloads/" + jar;
-    }
-
-    /**
-     * Fabric 服务端：需要 MC 版本 + 加载器版本 + 安装器版本三段。
-     *
-     * @return [url, fileName]
-     */
-    private String[] fabricServerInfo(String mcVersion) throws Exception {
-        if (!mcVersion.matches("1\\.\\d{1,2}(\\.\\d{1,2})?(-\\w+)?")) {
-            throw new IllegalArgumentException(
-                    "Fabric 服务端的版本号应为 Minecraft 版本（如 1.21.1），"
-                    + "而不是加载器版本。当前输入：" + mcVersion);
-        }
-        JsonNode loaders = Http.fetchJson(
-                "https://meta.fabricmc.net/v2/versions/loader/" + mcVersion);
-        String loaderVersion = null;
-        if (loaders.isArray()) {
-            for (JsonNode l : loaders) {
-                if (l.path("loader").path("stable").asBoolean(false)) {
-                    loaderVersion = l.path("loader").path("version").asText();
-                    break;
-                }
-            }
-            if (loaderVersion == null && !loaders.isEmpty()) {
-                loaderVersion = loaders.get(0).path("loader").path("version").asText();
-            }
-        }
-        if (loaderVersion == null) {
-            throw new IllegalStateException("Fabric 找不到 " + mcVersion + " 的加载器");
-        }
-        String installerVersion = fabricInstallerVersion();
-        String url = "https://meta.fabricmc.net/v2/versions/loader/" + mcVersion
-                + "/" + loaderVersion + "/" + installerVersion + "/server/jar";
-        String fileName = "fabric-server-mc." + mcVersion
-                + "-loader." + loaderVersion + ".jar";
-        return new String[]{url, fileName};
-    }
-
-    /** 从 maven-metadata.xml 解析 Fabric 安装器版本（注意是 XML 不是 JSON） */
-    private String fabricInstallerVersion() {
-        try {
-            String xml = new String(Http.get(
-                    "https://maven.fabricmc.net/net/fabricmc/fabric-installer/maven-metadata.xml",
-                    Duration.ofSeconds(20)).body(), StandardCharsets.UTF_8);
-            var m = java.util.regex.Pattern.compile("<release>([^<]+)</release>").matcher(xml);
-            if (m.find()) return m.group(1).trim();
-            var m2 = java.util.regex.Pattern.compile("<latest>([^<]+)</latest>").matcher(xml);
-            if (m2.find()) return m2.group(1).trim();
+    private static String sha256(Path file) {
+        try (var in = Files.newInputStream(file)) {
+            var md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            StringBuilder sb = new StringBuilder();
+            for (byte x : md.digest()) sb.append(String.format("%02x", x));
+            return sb.toString();
         } catch (Exception e) {
-            Log.warn("解析 Fabric 安装器版本失败: " + e.getMessage());
+            return "";
         }
-        return "1.0.1";
     }
-
-    /** 原版服务端下载地址 */
-    private String vanilllaServerUrl(String mcVersion) throws Exception {
-        JsonNode manifest = Http.fetchJson(
-                "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
-                Duration.ofSeconds(25), null);
-        String versionUrl = null;
-        for (JsonNode v : manifest.path("versions")) {
-            if (v.path("id").asText().equals(mcVersion)) {
-                versionUrl = v.path("url").asText();
-                break;
-            }
-        }
-        if (versionUrl == null) {
-            throw new IllegalStateException("找不到 MC 版本 " + mcVersion);
-        }
-        JsonNode vjson = Http.fetchJson(versionUrl);
-        JsonNode server = vjson.path("downloads").path("server");
-        if (server.isMissingNode()) {
-            throw new IllegalStateException(mcVersion + " 没有提供服务端下载");
-        }
-        return server.path("url").asText();
-    }
-
-    private Path installForgeServer(ServerType type, String mcVersion, Path dir,
-                                    Consumer<String> stage) throws Exception {
-        // 简化实现：提示用户 Forge 服务端需要手动安装
-        throw new IllegalStateException(
-                "Forge/NeoForge 服务端安装较复杂，建议使用 Paper / Purpur / Fabric 服务端"
-                + "（它们性能更好且支持 Forge 模组的部分功能）");
-    }
-
     // ---------------- EULA ----------------
 
     public static boolean eulaAccepted(Path serverDir) {
