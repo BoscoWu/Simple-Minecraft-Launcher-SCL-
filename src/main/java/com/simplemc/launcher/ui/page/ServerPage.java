@@ -229,7 +229,7 @@ public final class ServerPage {
             row.setPadding(new Insets(6, 8, 6, 8));
 
             Label name = new Label(id);
-            name.setStyle("-fx-font-size: 13px;");
+            name.setStyle("-fx-font-size: 13px; -fx-text-fill: " + Theme.TEXT + ";");
             HBox.setHgrow(name, Priority.ALWAYS);
             name.setMaxWidth(Double.MAX_VALUE);
 

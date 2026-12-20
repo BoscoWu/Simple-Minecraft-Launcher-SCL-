@@ -32,6 +32,7 @@ public final class TunnelPage {
     private final VBox tunnelListBox = new VBox(6);
     private final Label statusLabel = new Label("");
     private final TextArea logArea = new TextArea();
+    private final Label creditLabel = new Label("");
     private ComboBox<TunnelApi.Provider> providerCombo;
     private TextField tokenField;
     private TextField userField;
@@ -151,6 +152,10 @@ public final class TunnelPage {
         hint.setWrapText(true);
         page.getChildren().add(hint);
 
+        creditLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        page.getChildren().add(creditLabel);
+        updateCredit();
+
         root.setCenter(page);
 
         // 服务商切换时调整输入控件
@@ -165,6 +170,7 @@ public final class TunnelPage {
             nodeCombo.getItems().clear();
             tunnelListBox.getChildren().clear();
             statusLabel.setText("");
+            updateCredit();
             tokenField.setText(config.getString(tokenKey(b)));
             tokenField.setPromptText(openfrp ? "OpenFRP Authorization（登录后自动填入）"
                     : "访问 Token");
@@ -172,6 +178,16 @@ public final class TunnelPage {
         tokenField.setText(config.getString(tokenKey(providerCombo.getValue())));
     }
 
+    /** 按服务商显示 API 署名（各家的使用条款都要求标注） */
+    private void updateCredit() {
+        TunnelApi.Provider p = providerCombo.getValue();
+        if (p == null) return;
+        creditLabel.setText(switch (p) {
+            case OPENFRP -> "内网穿透服务：使用 OpenFrp OPENAPI 提供  ·  openfrp.net";
+            case MEFRP -> "内网穿透服务：ME Frp 开放 API  ·  mefrp.com";
+            default -> "本服务由 MSL 开服器提供  ·  www.mslmc.net";
+        });
+    }
     private String tokenKey(TunnelApi.Provider p) {
         return "frp_token_" + p.name().toLowerCase();
     }
@@ -266,7 +282,7 @@ public final class TunnelPage {
                     + "; -fx-background-radius: 6;");
 
             Label name = new Label(t.toString());
-            name.setStyle("-fx-font-size: 13px;");
+            name.setStyle("-fx-font-size: 13px; -fx-text-fill: " + Theme.TEXT + ";");
             name.setMaxWidth(Double.MAX_VALUE);
             HBox.setHgrow(name, Priority.ALWAYS);
 

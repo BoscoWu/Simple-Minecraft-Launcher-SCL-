@@ -1403,6 +1403,9 @@ public final class HomePage {
 
         // 左侧文件夹切换 + 右侧只显示该文件夹里的版本
         renderFolderList(folderItems, listBox, search);
+        // 刚打开时要先渲染当前文件夹的版本列表，否则右侧是空的
+        // （以前只有点文件夹/搜索框有变化时才渲染）
+        renderFolderVersions(listBox, "");
 
         // 搜索框一改就重渲染（数据源是当前文件夹）
         search.textProperty().addListener((obs, was, now) ->
