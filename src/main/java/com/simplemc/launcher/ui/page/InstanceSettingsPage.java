@@ -421,7 +421,7 @@ public final class InstanceSettingsPage {
             list.getChildren().add(none);
         } else {
             for (Path p : items) {
-                list.getChildren().add(fileRow(p));
+                list.getChildren().add(fileRow(p, subDir));
             }
         }
 
@@ -436,31 +436,231 @@ public final class InstanceSettingsPage {
         return scroll(body);
     }
 
-    private Node fileRow(Path p) {
+    private Node fileRow(Path p, String kind) {
         HBox row = new HBox(10);
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(6, 8, 6, 8));
         row.setStyle("-fx-background-color: white; -fx-background-radius: 6;"
                 + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 6;");
 
+        Node icon = resourceIcon(p, kind);
+
+        VBox texts = new VBox(1);
         Label name = new Label(p.getFileName().toString());
         name.setStyle("-fx-font-size: 12.5px; -fx-text-fill: " + Theme.TEXT + ";");
-        HBox.setHgrow(name, Priority.ALWAYS);
-        name.setMaxWidth(Double.MAX_VALUE);
-
         Label meta = new Label(Files.isDirectory(p) ? "文件夹" : size(p));
         meta.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        texts.getChildren().addAll(name, meta);
+        HBox.setHgrow(texts, Priority.ALWAYS);
+        texts.setMaxWidth(Double.MAX_VALUE);
 
         Button open = new Button("打开");
         open.setStyle("-fx-background-color: transparent; -fx-text-fill: "
                 + Theme.PRIMARY + "; -fx-cursor: hand; -fx-font-size: 11.5px;");
         open.setOnAction(e -> openFolder(p));
 
-        row.getChildren().addAll(name, meta, open);
+        row.getChildren().addAll(icon, texts, open);
         return row;
     }
 
-    /** 服务器页：读 servers.dat 之前先给出说明，避免误以为坏了 */
+    // ---------------- 图标 ----------------
+
+    private static String defaultEmoji(String kind) {
+        return switch (kind == null ? "" : kind) {
+            case "saves" -> "🌍";
+            case "screenshots" -> "🖼";
+            case "mods" -> "🔧";
+            case "resourcepacks" -> "🎨";
+            case "shaderpacks" -> "✨";
+            default -> "📦";
+        };
+    }
+
+    private Node resourceIcon(Path p, String kind) {
+        javafx.scene.image.Image img = null;
+        try {
+            img = switch (kind == null ? "" : kind) {
+                case "saves" -> Files.isDirectory(p) ? imageOf(p.resolve("icon.png")) : null;
+                case "screenshots" -> Files.isRegularFile(p) ? imageOf(p) : null;
+                case "resourcepacks" -> packIcon(p);
+                case "shaderpacks" -> shaderIcon(p);
+                case "mods" -> modIcon(p);
+                default -> null;
+            };
+        } catch (Exception e) {
+            Log.warn("读取图标失败 " + p.getFileName() + ": " + e.getMessage());
+        }
+        javafx.scene.layout.StackPane holder = new javafx.scene.layout.StackPane();
+        holder.setMinSize(40, 40);
+        holder.setPrefSize(40, 40);
+        holder.setMaxSize(40, 40);
+        if (img != null && img.getWidth() > 0) {
+            javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(img);
+            iv.setFitWidth(36);
+            iv.setFitHeight(36);
+            iv.setPreserveRatio(true);
+            iv.setSmooth(true);
+            holder.getChildren().add(iv);
+        } else {
+            Label emoji = new Label(defaultEmoji(kind));
+            emoji.setStyle("-fx-font-size: 22px;");
+            holder.getChildren().add(emoji);
+        }
+        return holder;
+    }
+
+    /** 从文件同步加载一张小图（失败返回 null） */
+    private static javafx.scene.image.Image imageOf(Path f) {
+        if (f == null || !Files.isRegularFile(f)) return null;
+        try {
+            return new javafx.scene.image.Image(f.toUri().toString(), 72, 72, true, true);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static javafx.scene.image.Image imageOfBytes(byte[] data) {
+        try {
+            return new javafx.scene.image.Image(new java.io.ByteArrayInputStream(data),
+                    72, 72, true, true);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 资源包图标：文件夹找 pack.png，压缩包读 pack.png */
+    private static javafx.scene.image.Image packIcon(Path p) {
+        if (Files.isDirectory(p)) {
+            javafx.scene.image.Image img = imageOf(p.resolve("pack.png"));
+            if (img != null) return img;
+            return null;
+        }
+        byte[] bytes = zipEntry(p, "pack.png");
+        return bytes == null ? null : imageOfBytes(bytes);
+    }
+
+    /** 光影包图标：pack.png，没有就找压缩包里第一张图片 */
+    private static javafx.scene.image.Image shaderIcon(Path p) {
+        if (Files.isDirectory(p)) {
+            javafx.scene.image.Image img = imageOf(p.resolve("pack.png"));
+            if (img != null) return img;
+            try (var s = Files.list(p)) {
+                for (Path q : s.toList()) {
+                    if (q.getFileName().toString().toLowerCase().endsWith(".png")) {
+                        return imageOf(q);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return null;
+        }
+        byte[] bytes = zipEntry(p, "pack.png");
+        if (bytes == null) bytes = firstZipPng(p);
+        return bytes == null ? null : imageOfBytes(bytes);
+    }
+
+    /** 模组图标：fabric.mod.json / quilt.mod.json / mods.toml 里声明的图标 */
+    private static javafx.scene.image.Image modIcon(Path p) {
+        if (Files.isDirectory(p)) {
+            javafx.scene.image.Image img = imageOf(p.resolve("icon.png"));
+            return img != null ? img : imageOf(p.resolve("pack.png"));
+        }
+        byte[] bytes = null;
+
+        // Fabric
+        byte[] fabric = zipEntry(p, "fabric.mod.json");
+        if (fabric != null) {
+            String entry = iconFromJson(new String(fabric, java.nio.charset.StandardCharsets.UTF_8));
+            if (entry != null) bytes = zipEntry(p, entry);
+        }
+        // Quilt
+        if (bytes == null) {
+            byte[] quilt = zipEntry(p, "quilt.mod.json");
+            if (quilt != null) {
+                String entry = iconFromJson(new String(quilt, java.nio.charset.StandardCharsets.UTF_8));
+                if (entry != null) bytes = zipEntry(p, entry);
+            }
+        }
+        // Forge / NeoForge：META-INF/mods.toml 的 logoFile
+        if (bytes == null) {
+            byte[] toml = zipEntry(p, "META-INF/mods.toml");
+            if (toml == null) toml = zipEntry(p, "META-INF/neoforge.mods.toml");
+            if (toml != null) {
+                String text = new String(toml, java.nio.charset.StandardCharsets.UTF_8);
+                var m = java.util.regex.Pattern
+                        .compile("(?m)^\\s*logoFile\\s*=\\s*[\"']([^\"']+)[\"']")
+                        .matcher(text);
+                if (m.find()) bytes = zipEntry(p, m.group(1).trim());
+            }
+        }
+        // 兜底：第一张名字带 icon 的图
+        if (bytes == null) bytes = firstZipIcon(p);
+        return bytes == null ? null : imageOfBytes(bytes);
+    }
+
+    /** 从 JSON 里找图标路径：icon 可能是字符串，也可能是 {"128": "icon.png"} */
+    private static String iconFromJson(String json) {
+        try {
+            var node = com.simplemc.launcher.util.Http.MAPPER.readTree(json);
+            var icon = node.path("icon");
+            if (icon.isTextual()) return icon.asText();
+            if (icon.isObject()) {
+                var it = icon.fields();
+                while (it.hasNext()) {
+                    var e = it.next();
+                    if (e.getValue().isTextual()) return e.getValue().asText();
+                }
+            }
+            var meta = node.path("metadata");
+            if (meta.isObject()) {
+                var icon2 = meta.path("icon");
+                if (icon2.isTextual()) return icon2.asText();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static byte[] zipEntry(Path zip, String entry) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(zip.toFile())) {
+            java.util.zip.ZipEntry e = zf.getEntry(entry);
+            if (e == null || e.isDirectory() || e.getSize() > 4_000_000) return null;
+            try (var in = zf.getInputStream(e)) {
+                return in.readAllBytes();
+            }
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static byte[] firstZipPng(Path zip) {
+        return firstZipMatching(zip, n -> n.toLowerCase().endsWith(".png"));
+    }
+
+    private static byte[] firstZipIcon(Path zip) {
+        return firstZipMatching(zip, n -> {
+            String l = n.toLowerCase();
+            return l.endsWith(".png") && (l.contains("icon") || l.contains("logo"));
+        });
+    }
+
+    private static byte[] firstZipMatching(Path zip, java.util.function.Predicate<String> match) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(zip.toFile())) {
+            var it = zf.entries();
+            while (it.hasMoreElements()) {
+                java.util.zip.ZipEntry e = it.nextElement();
+                if (e.isDirectory() || e.getSize() > 4_000_000) continue;
+                if (!match.test(e.getName())) continue;
+                try (var in = zf.getInputStream(e)) {
+                    return in.readAllBytes();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** 服务器页：用 Hephaistos 读 servers.dat（NBT）并列出服务器 */
     private Node buildServers() {
         VBox body = new VBox(12);
         body.setPadding(new Insets(0, 16, 16, 16));
@@ -478,16 +678,130 @@ public final class InstanceSettingsPage {
             open.getStyleClass().add("btn-default");
             open.setOnAction(e -> openFolder(gameDir()));
             box.getChildren().addAll(none, open);
+            body.getChildren().add(card(box));
+            return scroll(body);
+        }
+
+        List<ServerEntry> list;
+        try {
+            list = readServersDat(dat);
+        } catch (Exception e) {
+            Log.warn("读取 servers.dat 失败: " + e.getMessage());
+            Label err = new Label("读取 servers.dat 失败: " + e.getMessage());
+            err.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.DANGER + ";");
+            err.setWrapText(true);
+            box.getChildren().addAll(err, folderBtn("打开所在文件夹", gameDir()));
+            body.getChildren().add(card(box));
+            return scroll(body);
+        }
+
+        if (list.isEmpty()) {
+            Label none = new Label("servers.dat 里没有服务器");
+            none.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+            box.getChildren().addAll(none, folderBtn("打开所在文件夹", gameDir()));
         } else {
-            Label hint = new Label("servers.dat 是二进制 NBT 格式，这里暂不解析。\n"
-                    + "可以打开文件所在目录，用游戏内界面管理服务器。");
-            hint.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-            hint.setWrapText(true);
-            box.getChildren().addAll(hint, folderBtn("打开所在文件夹", gameDir()));
+            VBox rows = new VBox(6);
+            for (ServerEntry s : list) rows.getChildren().add(serverRow(s));
+            box.getChildren().addAll(rows, folderBtn("打开所在文件夹", gameDir()));
         }
 
         body.getChildren().add(card(box));
         return scroll(body);
+    }
+
+    /** servers.dat 里的一条服务器 */
+    public static final class ServerEntry {
+        public String name = "";
+        public String ip = "";
+        /** data:image/png;base64,...（可能为空） */
+        public String icon = "";
+        public boolean acceptTextures;
+    }
+
+    /** 用 Hephaistos 读服务器列表（servers.dat 是未压缩的 NBT） */
+    public static List<ServerEntry> readServersDat(Path dat) throws Exception {
+        List<ServerEntry> out = new ArrayList<>();
+        try (org.jglrxavpok.hephaistos.nbt.NBTReader reader =
+                     new org.jglrxavpok.hephaistos.nbt.NBTReader(dat)) {
+            org.jglrxavpok.hephaistos.nbt.NBT root = reader.read();
+            if (!(root instanceof org.jglrxavpok.hephaistos.nbt.NBTCompound c)) return out;
+            org.jglrxavpok.hephaistos.nbt.NBTList<org.jglrxavpok.hephaistos.nbt.NBTCompound> servers = c.getList("servers");
+            if (servers == null) return out;
+            for (org.jglrxavpok.hephaistos.nbt.NBTCompound s : servers) {
+                ServerEntry e = new ServerEntry();
+                e.name = s.getString("name") == null ? "" : s.getString("name");
+                e.ip = s.getString("ip") == null ? "" : s.getString("ip");
+                e.icon = s.getString("icon") == null ? "" : s.getString("icon");
+                try {
+                    Object at = s.get("acceptTextures");
+                    if (at instanceof org.jglrxavpok.hephaistos.nbt.NBTByte b) {
+                        e.acceptTextures = b.getValue() != 0;
+                    }
+                } catch (Exception ignored) {
+                }
+                out.add(e);
+            }
+        }
+        return out;
+    }
+
+    private Node serverRow(ServerEntry s) {
+        HBox row = new HBox(10);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setPadding(new Insets(6, 8, 6, 8));
+        row.setStyle("-fx-background-color: white; -fx-background-radius: 6;"
+                + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 6;");
+
+        javafx.scene.layout.StackPane iconBox = new javafx.scene.layout.StackPane();
+        iconBox.setMinSize(36, 36);
+        iconBox.setPrefSize(36, 36);
+        iconBox.setMaxSize(36, 36);
+        javafx.scene.image.Image iconImg = null;
+        try {
+            if (s.icon.startsWith("data:image/")) {
+                int comma = s.icon.indexOf(',');
+                if (comma > 0) {
+                    String b64 = s.icon.substring(comma + 1);
+                    iconImg = imageOfBytes(java.util.Base64.getDecoder().decode(b64));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (iconImg != null && iconImg.getWidth() > 0) {
+            javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(iconImg);
+            iv.setFitWidth(32);
+            iv.setFitHeight(32);
+            iv.setPreserveRatio(true);
+            iv.setSmooth(true);
+            iconBox.getChildren().add(iv);
+        } else {
+            Label emoji = new Label("🌐");
+            emoji.setStyle("-fx-font-size: 20px;");
+            iconBox.getChildren().add(emoji);
+        }
+
+        VBox texts = new VBox(1);
+        Label name = new Label(s.name.isBlank() ? "（未命名）" : s.name);
+        name.setStyle("-fx-font-size: 12.5px; -fx-font-weight: bold; -fx-text-fill: "
+                + Theme.TEXT + ";");
+        Label ip = new Label(s.ip);
+        ip.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        texts.getChildren().addAll(name, ip);
+        HBox.setHgrow(texts, Priority.ALWAYS);
+        texts.setMaxWidth(Double.MAX_VALUE);
+
+        Button copy = new Button("复制地址");
+        copy.setStyle("-fx-background-color: transparent; -fx-text-fill: "
+                + Theme.PRIMARY + "; -fx-cursor: hand; -fx-font-size: 11.5px;");
+        copy.setOnAction(e -> {
+            var cc = new javafx.scene.input.ClipboardContent();
+            cc.putString(s.ip);
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(cc);
+            window.setStatus("已复制服务器地址: " + s.ip);
+        });
+
+        row.getChildren().addAll(iconBox, texts, copy);
+        return row;
     }
 
     // ---------------- 小组件 ----------------
