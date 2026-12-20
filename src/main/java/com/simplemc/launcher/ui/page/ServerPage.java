@@ -16,6 +16,8 @@ import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.*;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -233,6 +235,12 @@ public final class ServerPage {
             HBox.setHgrow(name, Priority.ALWAYS);
             name.setMaxWidth(Double.MAX_VALUE);
 
+            Button settingsBtn = new Button("设置");
+            settingsBtn.getStyleClass().add("btn-default");
+            settingsBtn.setStyle("-fx-padding: 3 14 3 14; -fx-font-size: 12px;");
+            settingsBtn.setTooltip(new Tooltip("修改 server.properties"));
+            settingsBtn.setOnAction(e -> openServerProperties(id));
+
             Button startBtn = new Button("启动");
             startBtn.getStyleClass().add("btn-primary");
             startBtn.setStyle("-fx-padding: 3 14 3 14; -fx-font-size: 12px;");
@@ -243,8 +251,71 @@ public final class ServerPage {
             deleteBtn.setStyle("-fx-padding: 3 14 3 14; -fx-font-size: 12px;");
             deleteBtn.setOnAction(e -> deleteServer(id));
 
-            row.getChildren().addAll(name, startBtn, deleteBtn);
+            row.getChildren().addAll(name, settingsBtn, startBtn, deleteBtn);
             serverListBox.getChildren().add(row);
+        }
+    }
+
+    // ---------------- server.properties ----------------
+
+    /** 打开某个服务器的 server.properties 编辑器 */
+    private void openServerProperties(String serverId) {
+        Path dir = serverManager.serverDir(serverId);
+        Path props = dir.resolve("server.properties");
+        boolean existed = Files.isRegularFile(props);
+
+        String content;
+        if (existed) {
+            try {
+                content = Files.readString(props, StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                alert(Alert.AlertType.ERROR, "读取 server.properties 失败: " + e.getMessage());
+                return;
+            }
+        } else {
+            content = "server-port=25565\n"
+                    + "motd=A Minecraft Server\n"
+                    + "max-players=20\n"
+                    + "online-mode=true\n"
+                    + "gamemode=survival\n"
+                    + "difficulty=easy\n"
+                    + "level-name=world\n"
+                    + "pvp=true\n";
+        }
+
+        Label hint = new Label(existed
+                ? "每行一个 键=值。保存后需要重启服务器才会生效。"
+                : "这个服务器还没有 server.properties，保存后会按当前内容创建。");
+        hint.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        hint.setWrapText(true);
+
+        TextArea area = new TextArea(content);
+        area.setPrefRowCount(22);
+        area.setPrefColumnCount(56);
+        area.setStyle("-fx-font-family: 'Consolas','Courier New',monospace;"
+                + "-fx-font-size: 12px;");
+
+        VBox box = new VBox(8, hint, area);
+        box.setPadding(new Insets(10, 6, 4, 6));
+
+        Dialog<ButtonType> dlg = new Dialog<>();
+        dlg.setTitle("服务器设置 - " + serverId);
+        dlg.initOwner(window.stage());
+        ButtonType saveType = new ButtonType("保存",
+                javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        dlg.getDialogPane().getButtonTypes().setAll(saveType, ButtonType.CANCEL);
+        dlg.getDialogPane().setContent(box);
+        dlg.getDialogPane().setPrefWidth(620);
+
+        java.util.Optional<ButtonType> res = dlg.showAndWait();
+        if (res.isEmpty() || res.get() != saveType) return;
+        try {
+            Files.createDirectories(dir);
+            Files.writeString(props, area.getText(), StandardCharsets.UTF_8);
+            window.setStatus("已保存 server.properties（重启服务器后生效）");
+            Log.info("已保存 server.properties: " + props);
+        } catch (Exception e) {
+            alert(Alert.AlertType.ERROR, "保存 server.properties 失败: " + e.getMessage());
         }
     }
 

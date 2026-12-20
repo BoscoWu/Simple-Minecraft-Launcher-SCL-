@@ -477,55 +477,171 @@ public final class InstanceSettingsPage {
     }
 
     private Node resourceIcon(Path p, String kind) {
-        javafx.scene.image.Image img = null;
-        try {
-            img = switch (kind == null ? "" : kind) {
-                case "saves" -> Files.isDirectory(p) ? imageOf(p.resolve("icon.png")) : null;
-                case "screenshots" -> Files.isRegularFile(p) ? imageOf(p) : null;
-                case "resourcepacks" -> packIcon(p);
-                case "shaderpacks" -> shaderIcon(p);
-                case "mods" -> modIcon(p);
-                default -> null;
-            };
-        } catch (Exception e) {
-            Log.warn("读取图标失败 " + p.getFileName() + ": " + e.getMessage());
-        }
         javafx.scene.layout.StackPane holder = new javafx.scene.layout.StackPane();
         holder.setMinSize(40, 40);
         holder.setPrefSize(40, 40);
         holder.setMaxSize(40, 40);
-        if (img != null && img.getWidth() > 0) {
-            javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(img);
-            iv.setFitWidth(36);
-            iv.setFitHeight(36);
-            iv.setPreserveRatio(true);
-            iv.setSmooth(true);
-            holder.getChildren().add(iv);
-        } else {
-            Label emoji = new Label(defaultEmoji(kind));
-            emoji.setStyle("-fx-font-size: 22px;");
-            holder.getChildren().add(emoji);
-        }
+        Label emoji = new Label(defaultEmoji(kind));
+        emoji.setStyle("-fx-font-size: 22px;");
+        holder.getChildren().add(emoji);
+
+        // 异步加载：本地图标优先，没有就从 Modrinth 找对应项目图标
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            javafx.scene.image.Image img = null;
+            try {
+                img = localIcon(p, kind);
+            } catch (Exception e) {
+                Log.warn("读取图标失败 " + p.getFileName() + ": " + e.getMessage());
+            }
+            if (img == null) {
+                try {
+                    img = modrinthIcon(p, kind);
+                } catch (Exception e) {
+                    Log.warn("Modrinth 图标失败 " + p.getFileName() + ": " + e.getMessage());
+                }
+            }
+            if (img != null && img.getWidth() > 0) {
+                final javafx.scene.image.Image ready = img;
+                javafx.application.Platform.runLater(() -> {
+                    javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(ready);
+                    iv.setFitWidth(36);
+                    iv.setFitHeight(36);
+                    iv.setPreserveRatio(true);
+                    iv.setSmooth(true);
+                    holder.getChildren().setAll(iv);
+                });
+            }
+        });
         return holder;
+    }
+
+    /** 本地图标（存档 icon.png / 截图本身 / 模组 jar 内图标 / pack.png） */
+    private static javafx.scene.image.Image localIcon(Path p, String kind) {
+        return switch (kind == null ? "" : kind) {
+            case "saves" -> Files.isDirectory(p) ? imageOf(p.resolve("icon.png")) : null;
+            case "screenshots" -> Files.isRegularFile(p) ? imageOf(p) : null;
+            case "resourcepacks" -> packIcon(p);
+            case "shaderpacks" -> shaderIcon(p);
+            case "mods" -> modIcon(p);
+            default -> null;
+        };
+    }
+
+    // ---------------- Modrinth 图标兜底 ----------------
+
+    private static final Map<String, String> MODRINTH_ICON_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String normName(String s) {
+        if (s == null) return "";
+        return s.toLowerCase().replaceAll("[^a-z0-9]", "");
+    }
+
+    /**
+     * 从 Modrinth 找图标。
+     *
+     * <p>用文件名（或模组元数据里的展示名）去搜对应分类，按标题/别名的
+     * 相似度挑最像的，拿 icon_url 下载。找不到就返回 null（界面保留 emoji）。</p>
+     */
+    private static javafx.scene.image.Image modrinthIcon(Path p, String kind) {
+        com.simplemc.launcher.core.Modrinth.Category cat;
+        switch (kind == null ? "" : kind) {
+            case "mods" -> cat = com.simplemc.launcher.core.Modrinth.Category.MOD;
+            case "resourcepacks" -> cat = com.simplemc.launcher.core.Modrinth.Category.RESOURCEPACK;
+            case "shaderpacks" -> cat = com.simplemc.launcher.core.Modrinth.Category.SHADER;
+            default -> {
+                return null;
+            }
+        }
+        String query = searchName(p, kind);
+        if (query == null || query.isBlank()) return null;
+        String cacheKey = cat + ":" + query.toLowerCase();
+
+        if (!MODRINTH_ICON_CACHE.containsKey(cacheKey)) {
+            String found = null;
+            try {
+                var hits = com.simplemc.launcher.core.Modrinth.search(cat, query, null, null, 8);
+                String nq = normName(query);
+                int best = 0;
+                for (var h : hits) {
+                    if (h.iconUrl() == null || h.iconUrl().isBlank()) continue;
+                    int score = 0;
+                    String nt = normName(h.title());
+                    String ns = normName(h.slug());
+                    if (!nq.isEmpty()) {
+                        if (nt.equals(nq) || ns.equals(nq)) score = 100;
+                        else if (nt.contains(nq) || nq.contains(nt)
+                                || ns.contains(nq) || nq.contains(ns)) score = 60;
+                        else if (nt.startsWith(nq) || nq.startsWith(nt)) score = 40;
+                    }
+                    if (score > best) {
+                        best = score;
+                        found = h.iconUrl();
+                    }
+                }
+            } catch (Exception e) {
+                Log.warn("Modrinth 搜索失败(" + query + "): " + e.getMessage());
+            }
+            // 负缓存也算缓存（记录找不到）
+            MODRINTH_ICON_CACHE.put(cacheKey, found);
+        }
+        String url = MODRINTH_ICON_CACHE.get(cacheKey);
+        return url == null ? null
+                : com.simplemc.launcher.util.IconLoader.loadUrl(url, 96);
+    }
+
+    /** 给 Modrinth 搜索用的名字：优先模组元数据里的展示名，否则文件名去掉版本 */
+    private static String searchName(Path p, String kind) {
+        String name = p.getFileName().toString();
+        if ("mods".equals(kind) && Files.isRegularFile(p)) {
+            String display = modDisplayName(p);
+            if (display != null && !display.isBlank()) return display;
+        }
+        name = name.replaceAll("(?i)\\.(jar|zip|mcpack|mrpack)$", "");
+        name = name.replaceAll("(?i)[-_]\\d+(\\.\\d+)*.*$", "");
+        return name.trim();
+    }
+
+    /** 读模组 jar 里的展示名（fabric / quilt / forge / neoforge） */
+    private static String modDisplayName(Path jar) {
+        byte[] fabric = zipEntry(jar, "fabric.mod.json");
+        if (fabric != null) {
+            String s = new String(fabric, java.nio.charset.StandardCharsets.UTF_8);
+            String n = jsonText(s, "name");
+            if (n != null && !n.isBlank()) return n;
+            n = jsonText(s, "id");
+            if (n != null && !n.isBlank()) return n;
+        }
+        byte[] toml = zipEntry(jar, "META-INF/mods.toml");
+        if (toml == null) toml = zipEntry(jar, "META-INF/neoforge.mods.toml");
+        if (toml != null) {
+            String s = new String(toml, java.nio.charset.StandardCharsets.UTF_8);
+            var m = java.util.regex.Pattern
+                    .compile("(?m)^\\s*(?:displayName|modId)\\s*=\\s*[\"']([^\"']+)[\"']")
+                    .matcher(s);
+            if (m.find()) return m.group(1).trim();
+        }
+        return null;
+    }
+
+    private static String jsonText(String json, String field) {
+        try {
+            var node = com.simplemc.launcher.util.Http.MAPPER.readTree(json);
+            var v = node.path(field);
+            return v.isTextual() ? v.asText() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     /** 从文件同步加载一张小图（失败返回 null） */
     private static javafx.scene.image.Image imageOf(Path f) {
-        if (f == null || !Files.isRegularFile(f)) return null;
-        try {
-            return new javafx.scene.image.Image(f.toUri().toString(), 72, 72, true, true);
-        } catch (Exception e) {
-            return null;
-        }
+        return com.simplemc.launcher.util.IconLoader.loadFile(f, 72);
     }
 
     private static javafx.scene.image.Image imageOfBytes(byte[] data) {
-        try {
-            return new javafx.scene.image.Image(new java.io.ByteArrayInputStream(data),
-                    72, 72, true, true);
-        } catch (Exception e) {
-            return null;
-        }
+        return com.simplemc.launcher.util.IconLoader.decode(
+                "bytes:" + java.util.Arrays.hashCode(data), data, 96);
     }
 
     /** 资源包图标：文件夹找 pack.png，压缩包读 pack.png */
@@ -758,12 +874,16 @@ public final class InstanceSettingsPage {
         iconBox.setMaxSize(36, 36);
         javafx.scene.image.Image iconImg = null;
         try {
-            if (s.icon.startsWith("data:image/")) {
-                int comma = s.icon.indexOf(',');
-                if (comma > 0) {
-                    String b64 = s.icon.substring(comma + 1);
-                    iconImg = imageOfBytes(java.util.Base64.getDecoder().decode(b64));
-                }
+            // servers.dat 里的 icon 通常是裸 base64（PNG 数据），
+            // 也兼容带 data:image/png;base64, 前缀的写法
+            String b64 = s.icon == null ? "" : s.icon.trim();
+            int comma = b64.indexOf(',');
+            if (comma >= 0) b64 = b64.substring(comma + 1);
+            b64 = b64.replaceAll("\\s", "");
+            if (!b64.isEmpty()) {
+                byte[] png = java.util.Base64.getDecoder().decode(b64);
+                iconImg = com.simplemc.launcher.util.IconLoader.decode(
+                        "server:" + s.ip, png, 72);
             }
         } catch (Exception ignored) {
         }
