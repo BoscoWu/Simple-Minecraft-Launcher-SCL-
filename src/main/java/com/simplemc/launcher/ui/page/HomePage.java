@@ -171,20 +171,6 @@ public final class HomePage {
         sidebar.getStyleClass().add("sidebar");
         sidebar.setAlignment(Pos.TOP_CENTER);
 
-        HBox loginBtns = new HBox(8);
-        loginBtns.setAlignment(Pos.CENTER);
-        Button offlineBtn = new Button("离线");
-        offlineBtn.getStyleClass().add("btn-primary");
-        offlineBtn.setOnAction(e -> useOfflineName());
-        Button premiumBtn = new Button("正版登录");
-        premiumBtn.getStyleClass().add("btn-primary");
-        premiumBtn.setOnAction(e -> doPremiumLogin());
-        Button thirdBtn = new Button("第三方登录");
-        thirdBtn.getStyleClass().add("btn-primary");
-        thirdBtn.setOnAction(e -> doThirdPartyLogin());
-        loginBtns.getChildren().addAll(offlineBtn, premiumBtn, thirdBtn);
-        sidebar.getChildren().add(loginBtns);
-
         // 登录状态：显示在头像上方，一眼能看出现在是什么身份
         // 居中要点：Label 默认宽度只有文字那么宽、靠左贴边，
         // 必须撑满侧边栏宽度并设置居中对齐，文字才会在头像正中间。
@@ -222,6 +208,12 @@ public final class HomePage {
         playerNameReadOnly.setStyle("-fx-font-size: 15px; -fx-font-weight: bold;"
                 + "-fx-text-fill: " + Theme.TEXT + ";");
         sidebar.getChildren().addAll(playerNameField, playerNameReadOnly);
+
+        // 档案管理（头像下方）：点击打开档案列表，和 PCL 的「选择档案」一样
+        Button profileBtn = new Button("选择档案");
+        profileBtn.getStyleClass().add("btn-default");
+        profileBtn.setOnAction(e -> showProfileManager());
+        sidebar.getChildren().add(profileBtn);
 
         Region spacer = new Region();
         VBox.setVgrow(spacer, Priority.ALWAYS);
@@ -395,6 +387,14 @@ public final class HomePage {
         }
         account = AccountManager.offline(name);
         config.set("username", name).set("auth_mode", "离线").save();
+        // 同步到当前选中的离线档案
+        com.simplemc.launcher.core.AccountStore.Entry sel =
+                com.simplemc.launcher.core.AccountStore.selected();
+        if (sel != null && sel.isOffline()) {
+            sel.name = name;
+            sel.uuid = AccountManager.offlineUuid(name);
+            com.simplemc.launcher.core.AccountStore.upsert(sel);
+        }
         refreshAccount();
         Log.info("离线玩家名已设为: " + name);
     }
@@ -535,6 +535,20 @@ public final class HomePage {
                                 .set("username", acc.username)
                                 .set("auth_mode", "第三方")
                                 .save();
+                        // 存进档案列表并选中
+                        com.simplemc.launcher.core.AccountStore.Entry entry =
+                                new com.simplemc.launcher.core.AccountStore.Entry();
+                        entry.kind = "第三方";
+                        entry.name = acc.username;
+                        entry.uuid = acc.uuid;
+                        entry.id = acc.uuid.isBlank()
+                                ? java.util.UUID.randomUUID().toString() : acc.uuid;
+                        entry.email = acc.email;
+                        entry.apiRoot = acc.apiRoot;
+                        entry.accessToken = acc.accessToken;
+                        entry.clientToken = acc.clientToken;
+                        com.simplemc.launcher.core.AccountStore.upsert(entry);
+                        com.simplemc.launcher.core.AccountStore.select(entry.id);
                         // 第三方登录优先于正版/离线
                         premiumSession = null;
                         AccountManager.clearSession();
@@ -642,6 +656,17 @@ public final class HomePage {
         config.set("username", acc.username)
                 .set("auth_mode", "正版")
                 .save();
+        // 存进档案列表并选中
+        com.simplemc.launcher.core.AccountStore.Entry e =
+                new com.simplemc.launcher.core.AccountStore.Entry();
+        e.kind = "正版";
+        e.name = acc.username;
+        e.uuid = acc.uuid;
+        e.id = acc.uuid.isBlank() ? java.util.UUID.randomUUID().toString() : acc.uuid;
+        e.sessionJson = AccountManager.sessionToJson(session);
+        com.simplemc.launcher.core.AccountStore.upsert(e);
+        com.simplemc.launcher.core.AccountStore.select(e.id);
+        thirdPartyAccount = null;
         closeLoginDialog();
         refreshAccount();
         Log.info("正版登录成功: " + acc.username);
@@ -801,6 +826,14 @@ public final class HomePage {
                 // 库内部判断过期，必要时自动续期
                 AccountManager.Account acc = AccountManager.toAccount(premiumSession);
                 AccountManager.saveSession(premiumSession);
+                // 同步刷新档案里的正版会话，下次切换档案还能用
+                com.simplemc.launcher.core.AccountStore.Entry sel =
+                        com.simplemc.launcher.core.AccountStore.selected();
+                if (sel != null && sel.isPremium()) {
+                    sel.sessionJson = AccountManager.sessionToJson(premiumSession);
+                    sel.name = acc.username;
+                    com.simplemc.launcher.core.AccountStore.upsert(sel);
+                }
                 Platform.runLater(() -> {
                     account = acc;
                     config.set("username", acc.username).save();
@@ -820,36 +853,270 @@ public final class HomePage {
         });
     }
 
-    /** 启动时恢复上次保存的登录会话 */
+    /** 启动时恢复选中的档案（正版 / 第三方 / 离线） */
     private void restorePremiumSession() {
-        // 第三方（外置）登录
-        com.simplemc.launcher.core.YggdrasilAuth.Account third =
-                com.simplemc.launcher.core.YggdrasilAuth.load();
-        if (third != null) {
-            thirdPartyAccount = third;
-            Platform.runLater(this::refreshAccount);
+        com.simplemc.launcher.core.AccountStore.migrateIfNeeded(config);
+        com.simplemc.launcher.core.AccountStore.Entry sel =
+                com.simplemc.launcher.core.AccountStore.selected();
+        if (sel != null) {
+            selectEntry(sel);
+            Log.info("已恢复档案: " + sel.name + "（" + sel.kindLabel() + "）");
         }
-        if (!"正版".equals(config.getString("auth_mode"))) return;
-        CompletableFuture.runAsync(() -> {
-            AccountManager.Session loaded = AccountManager.loadSession();
-            if (loaded == null) return;
-            try {
-                AccountManager.Account acc = AccountManager.toAccount(loaded);
-                Platform.runLater(() -> {
-                    premiumSession = loaded;
-                    account = acc;
-                    Platform.runLater(this::refreshAccount);
-                    Log.info("已恢复正版登录: " + acc.username);
-                });
-            } catch (Exception e) {
-                Log.warn("恢复正版登录失败: " + e.getMessage());
-                AccountManager.clearSession();
-                Platform.runLater(() -> {
-                    premiumSession = null;
-                    config.set("auth_mode", "离线").save();
-                    refreshAccount();
-                });
+    }
+
+    // ---------------- 档案管理 ----------------
+
+    /** 把选中的档案应用为当前账号 */
+    private void selectEntry(com.simplemc.launcher.core.AccountStore.Entry e) {
+        if (e == null) return;
+        premiumSession = null;
+        thirdPartyAccount = null;
+
+        if (e.isPremium()) {
+            AccountManager.Session s = AccountManager.sessionFromJson(e.sessionJson);
+            if (s == null) s = AccountManager.loadSession();
+            if (s != null) {
+                premiumSession = s;
+                AccountManager.saveSession(s);
+                try {
+                    AccountManager.Account acc = AccountManager.toAccount(s);
+                    if (acc.username != null && !acc.username.isBlank()) {
+                        e.name = acc.username;
+                        e.uuid = acc.uuid;
+                    }
+                } catch (Exception ex) {
+                    Log.warn("读取档案正版会话失败: " + ex.getMessage());
+                }
+            } else {
+                Log.warn("档案 " + e.name + " 的正版会话已失效");
             }
+        } else if (e.isThirdParty()) {
+            thirdPartyAccount = com.simplemc.launcher.core.AccountStore.toThirdParty(e);
+            com.simplemc.launcher.core.YggdrasilAuth.save(thirdPartyAccount);
+        } else {
+            AccountManager.clearSession();
+            com.simplemc.launcher.core.YggdrasilAuth.clear();
+        }
+
+        com.simplemc.launcher.core.AccountStore.select(e.id);
+        config.set("username", e.name).set("auth_mode", e.kind).save();
+        refreshAccount();
+    }
+
+    /** 头像下方的「选择档案」：档案列表 + 编辑/删除 + 新建 */
+    private void showProfileManager() {
+        javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
+        dlg.setTitle("档案管理");
+        dlg.initOwner(window.stage());
+        dlg.getDialogPane().getButtonTypes().setAll(
+                javafx.scene.control.ButtonType.CLOSE);
+
+        Label title = new Label("档案");
+        title.setStyle("-fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: "
+                + Theme.PRIMARY + ";");
+
+        VBox list = new VBox(6);
+        rebuildProfileRows(list, dlg);
+
+        Button add = new Button("＋");
+        add.setStyle("-fx-background-color: transparent; -fx-border-color: "
+                + Theme.BORDER + "; -fx-border-radius: 6; -fx-background-radius: 6;"
+                + "-fx-font-size: 16px; -fx-min-width: 44px; -fx-min-height: 32px;"
+                + "-fx-cursor: hand;");
+        add.setOnAction(e -> {
+            if (showNewProfileDialog()) rebuildProfileRows(list, dlg);
+        });
+
+        VBox box = new VBox(10, title, list, add);
+        box.setPadding(new Insets(12, 8, 6, 8));
+        box.setPrefWidth(330);
+        dlg.getDialogPane().setContent(box);
+        dlg.show();
+    }
+
+    private void rebuildProfileRows(VBox list, javafx.scene.control.Dialog<Void> dlg) {
+        list.getChildren().clear();
+        String selectedId = com.simplemc.launcher.core.AccountStore.selectedId();
+        for (com.simplemc.launcher.core.AccountStore.Entry e
+                : com.simplemc.launcher.core.AccountStore.all()) {
+            HBox row = new HBox(8);
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.setPadding(new Insets(6, 8, 6, 8));
+            boolean isSel = e.id.equals(selectedId);
+            row.setStyle("-fx-background-color: "
+                    + (isSel ? Theme.PRIMARY_LIGHT : Theme.BG)
+                    + "; -fx-background-radius: 6;");
+
+            Label icon = new Label(e.isPremium() ? "👤" : (e.isThirdParty() ? "🌐" : "👤"));
+            icon.setStyle("-fx-font-size: 16px;");
+
+            VBox texts = new VBox(1);
+            Label name = new Label(e.name);
+            name.setStyle("-fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: "
+                    + (isSel ? "white" : Theme.TEXT) + ";");
+            Label kind = new Label(e.kindLabel());
+            kind.setStyle("-fx-font-size: 11px; -fx-text-fill: "
+                    + (isSel ? "#e8f0fb" : Theme.TEXT_MUTED) + ";");
+            texts.getChildren().addAll(name, kind);
+            HBox.setHgrow(texts, Priority.ALWAYS);
+
+            Button edit = new Button("✎");
+            edit.setStyle("-fx-background-color: transparent; -fx-font-size: 13px;"
+                    + "-fx-text-fill: " + (isSel ? "white" : Theme.PRIMARY)
+                    + "; -fx-cursor: hand;");
+            edit.setTooltip(new Tooltip("编辑"));
+            edit.setOnAction(ev -> {
+                ev.consume();
+                showEditProfile(e);
+                rebuildProfileRows(list, dlg);
+            });
+
+            Button del = new Button("🗑");
+            del.setStyle("-fx-background-color: transparent; -fx-font-size: 13px;"
+                    + "-fx-text-fill: " + (isSel ? "white" : Theme.DANGER)
+                    + "; -fx-cursor: hand;");
+            del.setTooltip(new Tooltip("删除档案"));
+            del.setOnAction(ev -> {
+                ev.consume();
+                deleteProfile(e);
+                rebuildProfileRows(list, dlg);
+            });
+
+            row.getChildren().addAll(icon, texts, edit, del);
+            row.setOnMouseClicked(ev -> {
+                selectEntry(e);
+                dlg.close();
+            });
+            list.getChildren().add(row);
+        }
+        if (list.getChildren().isEmpty()) {
+            Label empty = new Label("还没有档案，点下面的 ＋ 新建一个");
+            empty.getStyleClass().add("muted");
+            list.getChildren().add(empty);
+        }
+    }
+
+    /** 编辑档案：离线改名；正版/第三方重新登录 */
+    private void showEditProfile(com.simplemc.launcher.core.AccountStore.Entry e) {
+        if (e.isOffline()) {
+            TextInputDialog d = new TextInputDialog(e.name);
+            d.setTitle("修改离线档案");
+            d.setHeaderText("输入新的玩家名");
+            d.setContentText("玩家名:");
+            d.initOwner(window.stage());
+            d.showAndWait().ifPresent(v -> {
+                String name = v == null ? "" : v.trim();
+                if (!name.matches("[A-Za-z0-9_]{1,16}")) {
+                    showError("名字不合法", "玩家名只能包含字母、数字和下划线，长度 1-16。");
+                    return;
+                }
+                e.name = name;
+                e.uuid = AccountManager.offlineUuid(name);
+                com.simplemc.launcher.core.AccountStore.upsert(e);
+                if (e.id.equals(com.simplemc.launcher.core.AccountStore.selectedId())) {
+                    selectEntry(e);
+                }
+            });
+        } else {
+            // 正版/第三方：重新登录会把新会话写进同 id 的档案
+            if (e.isPremium()) doPremiumLogin();
+            else doThirdPartyLogin();
+        }
+    }
+
+    private void deleteProfile(com.simplemc.launcher.core.AccountStore.Entry e) {
+        Alert a = new Alert(Alert.AlertType.CONFIRMATION);
+        a.setTitle("删除档案");
+        a.setHeaderText("确定删除档案「" + e.name + "」？");
+        a.initOwner(window.stage());
+        a.showAndWait().ifPresent(bt -> {
+            if (bt != ButtonType.OK && bt != ButtonType.YES) return;
+            boolean wasSelected = e.id.equals(
+                    com.simplemc.launcher.core.AccountStore.selectedId());
+            com.simplemc.launcher.core.AccountStore.remove(e.id);
+            if (wasSelected) {
+                com.simplemc.launcher.core.AccountStore.Entry next =
+                        com.simplemc.launcher.core.AccountStore.selected();
+                if (next != null) selectEntry(next);
+            }
+        });
+    }
+
+    /** 新建档案 - 选择验证类型；返回是否真的新建了 */
+    private boolean showNewProfileDialog() {
+        javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
+        dlg.setTitle("新建档案");
+        dlg.initOwner(window.stage());
+        dlg.getDialogPane().getButtonTypes().setAll(
+                javafx.scene.control.ButtonType.CANCEL);
+
+        Label title = new Label("新建档案 - 选择验证类型");
+        title.setStyle("-fx-font-size: 17px; -fx-font-weight: bold; -fx-text-fill: "
+                + Theme.PRIMARY + ";");
+        title.setMaxWidth(Double.MAX_VALUE);
+        title.setAlignment(Pos.CENTER_LEFT);
+
+        javafx.scene.control.ToggleGroup group = new javafx.scene.control.ToggleGroup();
+        RadioButton rPremium = new RadioButton("🛡  正版验证");
+        RadioButton rThird = new RadioButton("🔗  第三方验证");
+        RadioButton rOffline = new RadioButton("🎮  离线验证");
+        for (RadioButton rb : new RadioButton[]{rPremium, rThird, rOffline}) {
+            rb.setToggleGroup(group);
+            rb.setStyle("-fx-font-size: 13px; -fx-padding: 10 12 10 12;"
+                    + "-fx-background-color: " + Theme.BG + ";"
+                    + "-fx-background-radius: 6; -fx-border-color: " + Theme.BORDER_LIGHT
+                    + "; -fx-border-radius: 6;");
+            rb.setMaxWidth(Double.MAX_VALUE);
+        }
+        rOffline.setSelected(true);
+
+        Button cont = new Button("继续");
+        cont.getStyleClass().add("btn-primary");
+        boolean[] created = {false};
+        cont.setOnAction(ev -> {
+            dlg.close();
+            if (rPremium.isSelected()) {
+                doPremiumLogin();
+                created[0] = true;
+            } else if (rThird.isSelected()) {
+                doThirdPartyLogin();
+                created[0] = true;
+            } else {
+                doOfflineLogin();
+                created[0] = true;
+            }
+        });
+
+        VBox box = new VBox(8, title, rPremium, rThird, rOffline, cont);
+        box.setPadding(new Insets(12, 8, 6, 8));
+        box.setPrefWidth(330);
+        dlg.getDialogPane().setContent(box);
+        dlg.showAndWait();
+        return created[0];
+    }
+
+    /** 离线验证：输入名字新建 / 切换离线档案 */
+    private void doOfflineLogin() {
+        TextInputDialog d = new TextInputDialog(config.getString("username"));
+        d.setTitle("离线验证");
+        d.setHeaderText("输入玩家名（离线档案）");
+        d.setContentText("玩家名:");
+        d.initOwner(window.stage());
+        d.showAndWait().ifPresent(v -> {
+            String name = v == null ? "" : v.trim();
+            if (!name.matches("[A-Za-z0-9_]{1,16}")) {
+                showError("名字不合法", "玩家名只能包含字母、数字和下划线，长度 1-16。");
+                return;
+            }
+            com.simplemc.launcher.core.AccountStore.Entry e =
+                    new com.simplemc.launcher.core.AccountStore.Entry();
+            e.kind = "离线";
+            e.name = name;
+            e.uuid = AccountManager.offlineUuid(name);
+            e.id = e.uuid;
+            com.simplemc.launcher.core.AccountStore.upsert(e);
+            selectEntry(e);
+            window.setStatus("已切换到离线档案: " + name);
         });
     }
 

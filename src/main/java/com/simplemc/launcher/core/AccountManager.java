@@ -271,6 +271,31 @@ public final class AccountManager {
         }
     }
 
+    /** 会话 → JSON 字符串（多档案存储用） */
+    public static String sessionToJson(Session s) {
+        if (s == null) return "";
+        try {
+            return JavaAuthManager.toJson(s.auth).toString();
+        } catch (Exception e) {
+            Log.warn("序列化登录会话失败: " + e.getMessage());
+            return "";
+        }
+    }
+
+    /** JSON 字符串 → 会话（多档案恢复用）；失败返回 null */
+    public static Session sessionFromJson(String json) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            HttpClient http = MinecraftAuth.createHttpClient();
+            JsonObject obj = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            JavaAuthManager auth = JavaAuthManager.fromJson(http, obj);
+            return new Session(http, auth);
+        } catch (Exception e) {
+            Log.warn("恢复登录会话失败: " + e.getMessage());
+            return null;
+        }
+    }
+
     /** 读取上次保存的会话；没有或损坏返回 null */
     public static Session loadSession() {
         try {
