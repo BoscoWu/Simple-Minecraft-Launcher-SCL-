@@ -202,12 +202,12 @@ public final class UpdateManager {
             throw new IllegalStateException("没有可用的下载地址");
         }
 
-        // 放到当前 exe 的同一目录（不是 Constants.APP_DIR 猜的目录），
-        // 文件名用官方名字；真正替换时会改成「当前 exe 的名字」，
-        // 免得用户目录里堆一堆 SimpleMCLauncher-x.y.z-windows.exe。
-        Path exe = currentExe();
-        Path dir = (exe != null && exe.getParent() != null)
-                ? exe.getParent() : Constants.APP_DIR;
+        // Windows：放到当前 exe 的同一目录（不是 Constants.APP_DIR 猜的目录），
+        // 因为后面的 .bat 要在那里替换 exe。
+        // macOS / Linux：下载到用户目录下 —— /opt/<app> 和 .app 包内通常
+        // 没有写权限；而 DATA_DIR 在 macOS 上可能落在 .app 包内，
+        // 更新时整个包会被替换，所以更新包和脚本必须放在包外。
+        Path dir = updateDir();
         Path dest = dir.resolve(result.assetName());
 
         stage.accept("下载更新 " + result.latestVersion() + "（"
@@ -232,6 +232,38 @@ public final class UpdateManager {
         Downloader.download(urls, dest, progress, null);
         Log.info("更新包已下载: " + dest);
         return dest;
+    }
+
+    /**
+     * 更新包 / 更新脚本的存放目录（必须是用户可写、且在应用包外面）。
+     *
+     * <p>Windows：exe 同目录；macOS：~/Library/Application Support/SimpleMCLauncher/updates；
+     * Linux：$XDG_DATA_HOME 或 ~/.local/share/SimpleMCLauncher/updates。</p>
+     */
+    private static Path updateDir() {
+        try {
+            if (isWindows()) {
+                Path exe = currentExe();
+                return (exe != null && exe.getParent() != null)
+                        ? exe.getParent() : Constants.APP_DIR;
+            }
+            Path home = Path.of(System.getProperty("user.home", "."));
+            Path base;
+            if (isMac()) {
+                base = home.resolve("Library").resolve("Application Support")
+                        .resolve("SimpleMCLauncher");
+            } else {
+                String xdg = System.getenv("XDG_DATA_HOME");
+                Path dataRoot = (xdg != null && !xdg.isBlank())
+                        ? Path.of(xdg) : home.resolve(".local").resolve("share");
+                base = dataRoot.resolve("SimpleMCLauncher");
+            }
+            Path dir = base.resolve("updates");
+            Files.createDirectories(dir);
+            return dir;
+        } catch (Exception e) {
+            throw new IllegalStateException("无法创建更新目录: " + e.getMessage(), e);
+        }
     }
 
     /**
@@ -342,8 +374,9 @@ public final class UpdateManager {
             throw new IllegalStateException("找不到应用程序包(.app)。\n"
                     + "请手动打开下载好的 dmg，把应用拖进「应用程序」文件夹。");
         }
-        if (app.toString().startsWith("/Volumes/")) {
-            throw new IllegalStateException("你正在从 dmg 里直接运行，无法自动更新。\n"
+        if (app.toString().startsWith("/Volumes/")
+                || app.toString().contains("/AppTranslocation/")) {
+            throw new IllegalStateException("你正在从 dmg / 临时位置直接运行，无法自动更新。\n"
                     + "请先把 " + app.getFileName()
                     + " 拖进「应用程序」文件夹，再从那里启动后重试。");
         }
@@ -355,8 +388,7 @@ public final class UpdateManager {
         // 纯 ASCII 脚本：路径用单引号包起来，避免空格/特殊字符
         String script = macUpdateScript(pid, dmgPath, appPath);
 
-        Path scriptFile = Constants.DATA_DIR.resolve("update-macos.sh");
-        Files.createDirectories(Constants.DATA_DIR);
+        Path scriptFile = updateDir().resolve("update-macos.sh");
         Files.writeString(scriptFile, script, java.nio.charset.StandardCharsets.UTF_8);
         scriptFile.toFile().setExecutable(true, false);
         Log.info("已生成 macOS 更新脚本: " + scriptFile);
@@ -369,6 +401,7 @@ public final class UpdateManager {
                 + "PID=" + pid + "\n"
                 + "DMG=" + shQuote(dmgPath) + "\n"
                 + "APP=" + shQuote(appPath) + "\n"
+                + "USER_NAME=$(id -un)\n"
                 + "while kill -0 \"$PID\" 2>/dev/null; do sleep 0.5; done\n"
                 + "MNT=$(mktemp -d)\n"
                 + "hdiutil attach -nobrowse -readonly -quiet -mountpoint \"$MNT\" \"$DMG\" || exit 1\n"
@@ -384,10 +417,11 @@ public final class UpdateManager {
                 + "mkdir -p \"$(dirname \"$APP\")\" 2>/dev/null\n"
                 + "mv \"$TMP/New.app\" \"$APP\" 2>/dev/null || cp -R \"$TMP/New.app\" \"$APP\" 2>/dev/null\n"
                 + "if [ ! -d \"$APP\" ]; then\n"
-                + "  osascript -e \"do shell script \\\"cp -R '$TMP/New.app' '$APP'\\\" with administrator privileges\" || exit 1\n"
+                + "  osascript -e \"do shell script \\\"cp -R '$TMP/New.app' '$APP' && chown -R '$USER_NAME' '$APP'\\\" with administrator privileges\" || exit 1\n"
                 + "fi\n"
                 + "xattr -dr com.apple.quarantine \"$APP\" 2>/dev/null\n"
                 + "rm -rf \"$TMP\"\n"
+                + "rm -f \"$DMG\" 2>/dev/null\n"
                 + "open \"$APP\"\n";
         return script;
     }
@@ -404,8 +438,7 @@ public final class UpdateManager {
 
         String script = linuxUpdateScript(pid, debPath, exePath);
 
-        Path scriptFile = Constants.DATA_DIR.resolve("update-linux.sh");
-        Files.createDirectories(Constants.DATA_DIR);
+        Path scriptFile = updateDir().resolve("update-linux.sh");
         Files.writeString(scriptFile, script, java.nio.charset.StandardCharsets.UTF_8);
         scriptFile.toFile().setExecutable(true, false);
         Log.info("已生成 Linux 更新脚本: " + scriptFile);
@@ -414,24 +447,49 @@ public final class UpdateManager {
 
     /** 生成 Linux 更新脚本（抽出来便于测试） */
     static String linuxUpdateScript(long pid, String debPath, String exePath) {
+        String relaunch = (exePath == null || exePath.isBlank())
+                ? "true"
+                : "nohup " + shQuote(exePath) + " >/dev/null 2>&1 &";
         String script = "#!/bin/bash\n"
                 + "PID=" + pid + "\n"
                 + "DEB=" + shQuote(debPath) + "\n"
-                + "EXE=" + shQuote(exePath) + "\n"
+                + "EXE=" + shQuote(exePath == null ? "" : exePath) + "\n"
+                + "relaunch() {\n"
+                + "  if [ -n \"$EXE\" ] && [ -x \"$EXE\" ]; then\n"
+                + "    nohup \"$EXE\" >/dev/null 2>&1 &\n"
+                + "  fi\n"
+                + "}\n"
                 + "while kill -0 \"$PID\" 2>/dev/null; do sleep 0.5; done\n"
+                // 1) pkexec：桌面环境下会弹图形授权框
                 + "if command -v pkexec >/dev/null 2>&1; then\n"
-                + "  pkexec dpkg -i \"$DEB\"\n"
-                + "elif command -v sudo >/dev/null 2>&1; then\n"
-                + "  sudo dpkg -i \"$DEB\"\n"
-                + "else\n"
-                + "  dpkg -i \"$DEB\"\n"
+                + "  if pkexec dpkg -i \"$DEB\"; then\n"
+                + "    pkexec apt-get install -f -y >/dev/null 2>&1 || true\n"
+                + "    relaunch\n"
+                + "    exit 0\n"
+                + "  fi\n"
                 + "fi\n"
-                + "if command -v apt-get >/dev/null 2>&1; then\n"
-                + "  sudo apt-get install -f -y >/dev/null 2>&1 || true\n"
+                // 2) 免密 sudo（服务器 / 已配置 sudoers 的情况）
+                + "if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then\n"
+                + "  if sudo -n dpkg -i \"$DEB\"; then\n"
+                + "    sudo -n apt-get install -f -y >/dev/null 2>&1 || true\n"
+                + "    relaunch\n"
+                + "    exit 0\n"
+                + "  fi\n"
                 + "fi\n"
-                + "if [ -n \"$EXE\" ] && [ -x \"$EXE\" ]; then\n"
-                + "  nohup \"$EXE\" >/dev/null 2>&1 &\n"
-                + "fi\n";
+                // 3) 图形终端里 sudo：让用户自己输密码
+                + "for term in x-terminal-emulator gnome-terminal konsole xfce4-terminal; do\n"
+                + "  if command -v \"$term\" >/dev/null 2>&1; then\n"
+                + "    if [ \"$(basename \"$term\")\" = \"gnome-terminal\" ]; then\n"
+                + "      \"$term\" -- bash -c \"sudo dpkg -i '$DEB'; sudo apt-get install -f -y; " + relaunch + "\"\n"
+                + "    else\n"
+                + "      \"$term\" -e bash -c \"sudo dpkg -i '$DEB'; sudo apt-get install -f -y; " + relaunch + "\"\n"
+                + "    fi\n"
+                + "    exit 0\n"
+                + "  fi\n"
+                + "done\n"
+                // 4) 最后的兜底（可能失败，但至少给出错误输出）
+                + "dpkg -i \"$DEB\" || true\n"
+                + "relaunch\n";
         return script;
     }
 

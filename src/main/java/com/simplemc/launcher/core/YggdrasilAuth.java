@@ -199,6 +199,77 @@ public final class YggdrasilAuth {
         }
     }
 
+    /**
+     * 从第三方皮肤站的 Yggdrasil API 取头像。
+     *
+     * <p>流程：GET {apiRoot}/sessionserver/session/minecraft/profile/{uuid}
+     * → 解出 textures 的 base64 JSON → 拿 SKIN 皮肤图地址 → 下载皮肤，
+     * 裁剪头部（8,8 起 8x8）放大成 96x96 PNG。</p>
+     *
+     * @return PNG 字节；失败返回 null
+     */
+    public static byte[] fetchAvatarPng(Account acc) {
+        if (acc == null || acc.apiRoot == null || acc.apiRoot.isBlank()
+                || acc.uuid == null || acc.uuid.isBlank()) {
+            return null;
+        }
+        try {
+            String uuid = acc.uuid.replace("-", "");
+            String url = acc.apiRoot + "/sessionserver/session/minecraft/profile/" + uuid;
+            JsonNode profile = Http.fetchJson(url, Duration.ofSeconds(15), null);
+
+            String skinUrl = "";
+            JsonNode props = profile.path("properties");
+            if (props.isArray()) {
+                for (JsonNode p : props) {
+                    if ("textures".equals(p.path("name").asText())) {
+                        String val = p.path("value").asText("");
+                        if (!val.isBlank()) {
+                            String json = new String(
+                                    Base64.getDecoder().decode(val), StandardCharsets.UTF_8);
+                            JsonNode tex = Http.MAPPER.readTree(json);
+                            skinUrl = tex.path("textures").path("SKIN").path("url").asText("");
+                        }
+                        break;
+                    }
+                }
+            }
+            if (skinUrl.isBlank()) {
+                Log.warn("第三方 API 没有返回皮肤地址: " + url);
+                return null;
+            }
+
+            var resp = Http.get(skinUrl, Duration.ofSeconds(15), null);
+            if (resp.statusCode() != 200) {
+                Log.warn("下载第三方皮肤失败: HTTP " + resp.statusCode());
+                return null;
+            }
+            return headPngFromSkin(resp.body());
+        } catch (Exception e) {
+            Log.warn("第三方头像加载失败: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 从皮肤图里裁出头部（8,8 的 8x8 区域）并放大成 96x96 PNG（抽出来便于测试）。
+     */
+    static byte[] headPngFromSkin(byte[] skinBytes) throws Exception {
+        var src = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(skinBytes));
+        if (src == null || src.getWidth() < 16 || src.getHeight() < 16) return null;
+        var head = src.getSubimage(8, 8, 8, 8);
+        var out = new java.awt.image.BufferedImage(96, 96,
+                java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        var g = out.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
+                java.awt.RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        g.drawImage(head, 0, 0, 96, 96, null);
+        g.dispose();
+        var bos = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(out, "png", bos);
+        return bos.toByteArray();
+    }
+
     // ---------------- authlib-injector ----------------
 
     /**

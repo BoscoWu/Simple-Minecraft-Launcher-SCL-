@@ -70,6 +70,8 @@ public final class HomePage {
     private javafx.scene.control.Dialog<Void> loginDialog;
     private Label loginStatusLabel;
     private volatile boolean gameRunning = false;
+    /** 头像缓存（每次定时刷新不重复请求） */
+    private final java.util.Map<String, Image> avatarCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** 当前实际在跑的那个 launcher（可能是某个额外目录的实例） */
     private volatile GameLauncher activeLauncher;
@@ -405,23 +407,47 @@ public final class HomePage {
     private void loadAvatar(String name) {
         // 先用占位图
         avatar.setImage(makePlaceholder());
+        final com.simplemc.launcher.core.YggdrasilAuth.Account tp = thirdPartyAccount;
+        final boolean third = tp != null && tp.apiRoot != null && !tp.apiRoot.isBlank()
+                && tp.uuid != null && !tp.uuid.isBlank();
+        final String key = third ? "tp:" + tp.apiRoot + ":" + tp.uuid : "name:" + name;
+        Image cached = avatarCache.get(key);
+        if (cached != null) {
+            avatar.setImage(cached);
+            return;
+        }
         CompletableFuture.runAsync(() -> {
-            String url = "https://api.mcheads.org/head/" + name + "/256";
-            try {
-                HttpClient c = HttpClient.newBuilder()
-                        .connectTimeout(java.time.Duration.ofSeconds(10)).build();
-                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                        .header("User-Agent", Constants.USER_AGENT)
-                        .timeout(java.time.Duration.ofSeconds(10))
-                        .GET().build();
-                HttpResponse<byte[]> resp = c.send(req, HttpResponse.BodyHandlers.ofByteArray());
-                if (resp.statusCode() == 200) {
-                    Image img = new Image(new java.io.ByteArrayInputStream(resp.body()),
-                            96, 96, true, true);
-                    Platform.runLater(() -> avatar.setImage(img));
+            byte[] bytes = null;
+            // 第三方账号：从它自己的皮肤站 API 取皮肤，裁剪头部
+            if (third) {
+                bytes = com.simplemc.launcher.core.YggdrasilAuth.fetchAvatarPng(tp);
+            }
+            // 正版 / 离线（或第三方失败）走按名字的头像服务
+            if (bytes == null) {
+                String url = "https://api.mcheads.org/head/" + name + "/256";
+                try {
+                    HttpClient c = HttpClient.newBuilder()
+                            .connectTimeout(java.time.Duration.ofSeconds(10)).build();
+                    HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                            .header("User-Agent", Constants.USER_AGENT)
+                            .timeout(java.time.Duration.ofSeconds(10))
+                            .GET().build();
+                    HttpResponse<byte[]> resp = c.send(req, HttpResponse.BodyHandlers.ofByteArray());
+                    if (resp.statusCode() == 200) bytes = resp.body();
+                } catch (Exception e) {
+                    Log.warn("头像加载失败: " + e.getMessage());
                 }
-            } catch (Exception e) {
-                Log.warn("头像加载失败: " + e.getMessage());
+            }
+            if (bytes != null) {
+                try {
+                    Image img = new Image(new java.io.ByteArrayInputStream(bytes),
+                            96, 96, true, true);
+                    if (!img.isError()) {
+                        avatarCache.put(key, img);
+                        Platform.runLater(() -> avatar.setImage(img));
+                    }
+                } catch (Exception ignored) {
+                }
             }
         });
     }
