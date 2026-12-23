@@ -308,13 +308,21 @@ public final class MainWindow {
         // 图标
         try (InputStream in = MainWindow.class.getResourceAsStream("/icon.png")) {
             if (in != null) {
-                ImageView iv = new ImageView(new Image(in, 24, 24, true, true));
+                int iconSize = Constants.isMac() ? 20 : 24;
+                ImageView iv = new ImageView(new Image(in, iconSize, iconSize, true, true));
                 bar.getChildren().add(iv);
             }
         } catch (Exception ignored) {}
 
         Label title = new Label("Simple MC");
         title.getStyleClass().add("titlebar-label");
+        if (Constants.isMac()) {
+            // macOS 的原生红黄绿点是固定 12px、在系统标题栏里垂直居中（标题栏约 28px）。
+            // 品牌栏做成 30px 高、内容稍小，三个点看起来才和整条栏协调，
+            // 不会又小又偏上。
+            bar.setStyle("-fx-pref-height: 30px; -fx-min-height: 30px; -fx-max-height: 30px;");
+            title.setStyle("-fx-font-size: 14px;");
+        }
         bar.getChildren().add(title);
 
         // 导航
@@ -458,6 +466,7 @@ public final class MainWindow {
         pages.put(name, onShow);
         Button btn = new Button(name);
         btn.getStyleClass().add("nav-btn");
+        if (Constants.isMac()) btn.getStyleClass().add("nav-btn-mac");
         btn.setOnAction(e -> switchTo(name));
         navBox.getChildren().add(btn);
         navButtons.put(name, btn);

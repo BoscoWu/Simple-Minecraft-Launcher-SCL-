@@ -87,6 +87,11 @@ public final class Theme {
             -fx-background-color: %PRIMARY_LIGHT%;
             -fx-text-fill: white;
         }
+        /* macOS：品牌栏与系统标题栏同高（约 30px），导航按钮相应缩小 */
+        .nav-btn-mac {
+            -fx-font-size: 12.5px;
+            -fx-padding: 4 12 4 12;
+        }
         .win-btn {
             -fx-background-color: transparent;
             -fx-text-fill: white;
