@@ -91,7 +91,16 @@ public final class IconLoader {
         } catch (Exception ignored) {
         }
 
-        // 2. WebP 等：借 Pillow 转 PNG
+        // 2. WebP：纯 Java 解码（不依赖 Python/Pillow，Linux/macOS 上更可靠）
+        if (WebpDecoder.isWebp(data)) {
+            Image webp = WebpDecoder.decode(data, size);
+            if (webp != null) {
+                CACHE.put(cacheKey, webp);
+                return webp;
+            }
+        }
+
+        // 3. 其它 JavaFX 不认的格式：兜底借 Pillow 转 PNG
         byte[] png = PyBridge.decodeWebp(data, size);
         if (png == null || png.length == 0) return null;
         try {

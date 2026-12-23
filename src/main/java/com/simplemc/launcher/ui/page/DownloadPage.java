@@ -1816,7 +1816,17 @@ public final class DownloadPage {
             return direct;
         }
 
-        // 3. WebP：用 Python 转 PNG
+        // 3. WebP：先用纯 Java 解码（不依赖 Python/Pillow）
+        if (com.simplemc.launcher.util.WebpDecoder.isWebp(data)) {
+            javafx.scene.image.Image webp =
+                    com.simplemc.launcher.util.WebpDecoder.decode(data, 48);
+            if (webp != null) {
+                IMG_CACHE.put(url, webp);
+                return webp;
+            }
+        }
+
+        // 4. 其它格式兜底：用 Python 转 PNG
         byte[] png = com.simplemc.launcher.util.PyBridge.decodeWebp(data, 48);
         if (png == null || png.length == 0) {
             Log.warn("WebP 转换失败: " + url);
