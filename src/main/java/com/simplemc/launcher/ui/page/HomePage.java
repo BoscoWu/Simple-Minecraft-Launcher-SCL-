@@ -1292,10 +1292,19 @@ public final class HomePage {
                     window.setStatus("游戏运行中");
                 });
                 int code = p.waitFor();
+                // Java 版本过低时游戏进程会直接退出并打印 UnsupportedClassVersionError，
+                // 这不是"启动失败"异常，所以这里从游戏日志里兜一下，弹带下载按钮的窗口
+                final int needJava = detectJavaTooOld(code, mcDir);
                 Platform.runLater(() -> {
                     setGameRunning(false);
                     window.setProgress("游戏已退出 (code " + code + ")", 0, "0%");
                     window.setStatus("就绪");
+                    if (needJava > 0) {
+                        showJavaMissingError("无法启动",
+                                "游戏是用 Java " + needJava + " 编译的，当前 Java 版本过低。\n\n"
+                                        + "点击下面的按钮下载安装 Java " + needJava + "。",
+                                needJava);
+                    }
                 });
             } catch (Exception e) {
                 Log.error("启动失败", e);
@@ -1953,6 +1962,32 @@ public final class HomePage {
      *
      * <p>Class 文件版本 = Java 主版本 + 44（Java 21 → 65，Java 25 → 69）。</p>
      */
+    /**
+     * 游戏因 Java 版本过低退出时，从游戏日志里找出需要的 Java 主版本。
+     *
+     * @return Java 主版本；不是这个原因返回 -1
+     */
+    private static int detectJavaTooOld(int exitCode, Path mcDir) {
+        if (exitCode == 0) return -1;
+        Path log = mcDir.resolve("logs").resolve("launcher-latest.log");
+        if (!Files.isRegularFile(log)) return -1;
+        try {
+            java.util.List<String> lines = Files.readAllLines(
+                    log, java.nio.charset.StandardCharsets.UTF_8);
+            int from = Math.max(0, lines.size() - 300);
+            for (int i = lines.size() - 1; i >= from; i--) {
+                String line = lines.get(i);
+                if (line.contains("UnsupportedClassVersionError")
+                        || (line.contains("class file version") && line.contains("compiled"))) {
+                    int major = javaMajorFromClassVersion(line);
+                    if (major > 0) return major;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
     private static int javaMajorFromClassVersion(String msg) {
         try {
             var m = java.util.regex.Pattern

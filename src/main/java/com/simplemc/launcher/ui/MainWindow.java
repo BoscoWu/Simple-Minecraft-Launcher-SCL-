@@ -64,7 +64,17 @@ public final class MainWindow {
         shell.setBottom(buildProgressBar());
         root.setCenter(shell);
 
-        scene = new Scene(root, 1080, 760);
+        // 初始窗口尺寸：macOS 的屏幕（逻辑分辨率）普遍比 Windows 小，
+        // 原来的 1080x760 在 MacBook 上几乎铺满整个屏幕，像全屏一样。
+        double w = Constants.isMac() ? 960 : 1080;
+        double h = Constants.isMac() ? 660 : 760;
+        try {
+            var vb = javafx.stage.Screen.getPrimary().getVisualBounds();
+            w = Math.min(w, vb.getWidth() * 0.9);
+            h = Math.min(h, vb.getHeight() * 0.9);
+        } catch (Exception ignored) {
+        }
+        scene = new Scene(root, w, h);
         scene.getStylesheets().add("data:text/css;base64," + java.util.Base64.getEncoder()
                 .encodeToString(Theme.css().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
@@ -97,8 +107,8 @@ public final class MainWindow {
         }
         stage.setScene(scene);
         stage.setTitle(Constants.APP_TITLE);
-        stage.setMinWidth(960);
-        stage.setMinHeight(660);
+        stage.setMinWidth(Constants.isMac() ? 900 : 960);
+        stage.setMinHeight(Constants.isMac() ? 600 : 660);
 
         // 图标
         try (InputStream in = MainWindow.class.getResourceAsStream("/icon.png")) {
@@ -108,6 +118,10 @@ public final class MainWindow {
         } catch (Exception ignored) {}
 
         stage.show();
+        try {
+            stage.centerOnScreen();
+        } catch (Exception ignored) {
+        }
 
         Log.info("主窗口已显示");
 

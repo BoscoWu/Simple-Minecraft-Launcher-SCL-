@@ -176,14 +176,24 @@ public class LauncherApp extends Application {
                     var r = com.simplemc.launcher.core.UpdateManager.check();
                     if (r.hasUpdate()) {
                         Platform.runLater(() -> {
+                            javafx.scene.control.ButtonType updateBtn =
+                                    new javafx.scene.control.ButtonType("更新",
+                                            javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+                            javafx.scene.control.ButtonType laterBtn =
+                                    new javafx.scene.control.ButtonType("稍后",
+                                            javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
                             javafx.scene.control.Alert a =
                                     new javafx.scene.control.Alert(
-                                            javafx.scene.control.Alert.AlertType.INFORMATION);
+                                            javafx.scene.control.Alert.AlertType.CONFIRMATION);
                             a.setTitle("发现新版本");
                             a.setHeaderText(r.message());
-                            a.setContentText("可在「设置 → 启动器更新」中下载安装。");
+                            a.setContentText("点击「更新」直接下载并安装新版本，"
+                                    + "完成后会自动重启启动器。");
+                            a.getButtonTypes().setAll(updateBtn, laterBtn);
                             a.initOwner(stage);
-                            a.show();
+                            a.showAndWait().ifPresent(bt -> {
+                                if (bt == updateBtn) downloadAndApplyUpdate(stage, r);
+                            });
                         });
                     } else {
                         Log.info("自动检查：" + r.message());
@@ -193,6 +203,62 @@ public class LauncherApp extends Application {
                 }
             }, "auto-update").start();
         }
+    }
+
+    /** 下载并应用启动器更新（启动时弹窗点「更新」直接走这里） */
+    private void downloadAndApplyUpdate(Stage stage,
+                                        com.simplemc.launcher.core.UpdateManager.CheckResult r) {
+        com.simplemc.launcher.util.Log.info("开始下载启动器更新: " + r.latestVersion());
+        Platform.runLater(() -> window.setProgress(
+                "下载更新 " + r.latestVersion() + "（"
+                        + com.simplemc.launcher.util.Downloader.humanSize(r.size()) + "）...",
+                0.1, ""));
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                java.nio.file.Path file = com.simplemc.launcher.core.UpdateManager.download(r,
+                        s -> Platform.runLater(() -> window.setProgress(s, 0.1, "")),
+                        (cur, total) -> {
+                            double f = total > 0 ? 0.1 + 0.85 * cur / total : 0.5;
+                            Platform.runLater(() -> window.setProgress("下载更新", f,
+                                    String.format("%.0f%%", f * 100)));
+                        });
+                Platform.runLater(() -> {
+                    window.setProgress("正在应用更新...", 0.97, "");
+                    try {
+                        com.simplemc.launcher.core.UpdateManager.applyAndRestart(file);
+                        // 让界面提示一下再退出；更新脚本会等这个进程结束
+                        new Thread(() -> {
+                            try {
+                                Thread.sleep(700);
+                            } catch (InterruptedException ignored) {
+                            }
+                            Platform.exit();
+                            System.exit(0);
+                        }, "update-exit").start();
+                    } catch (Exception e) {
+                        com.simplemc.launcher.util.Log.error("应用更新失败", e);
+                        showUpdateError(stage, "应用更新失败:\n" + e.getMessage()
+                                + "\n\n新版本文件位置:\n" + file);
+                    }
+                });
+            } catch (Exception e) {
+                com.simplemc.launcher.util.Log.error("下载更新失败", e);
+                Platform.runLater(() -> {
+                    window.setProgress("更新失败", 0, "0%");
+                    showUpdateError(stage, "下载更新失败:\n" + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void showUpdateError(Stage stage, String msg) {
+        javafx.scene.control.Alert a = new javafx.scene.control.Alert(
+                javafx.scene.control.Alert.AlertType.ERROR);
+        a.setTitle("更新失败");
+        a.setHeaderText(null);
+        a.setContentText(msg);
+        a.initOwner(stage);
+        a.showAndWait();
     }
 
     @Override
