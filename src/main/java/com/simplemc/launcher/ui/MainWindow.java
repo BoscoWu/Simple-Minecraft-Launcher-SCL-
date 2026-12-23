@@ -53,10 +53,10 @@ public final class MainWindow {
     public void show() {
         root.setStyle("-fx-background-color: " + Theme.BG + ";");
 
-        // macOS 也自绘标题栏：红黄绿三个点画在蓝色导航条里
-        // （见 buildTrafficLights），尺寸/配色/行为对齐系统红绿灯。
-        // 这样整条顶栏是统一的，不会「系统一条 + 我们一条」。
-        final boolean nativeChrome = false;
+        // macOS：使用系统 DECORATED 标题栏，随后用 MacTitleBar 把标题栏变透明、
+        // 内容铺满，系统原生的红黄绿按钮就会浮在我们的品牌栏上（不自绘）。
+        // Windows / Linux：继续自绘标题栏。
+        final boolean nativeChrome = Constants.isMac();
 
         shell = new BorderPane();
         shell.setTop(buildTitleBar());
@@ -83,10 +83,8 @@ public final class MainWindow {
         //   Windows 10 → 保持直角（Theme.ROUNDED 为 false）
         //   Linux      → 必须用 StageStyle.TRANSPARENT，否则窗口没有 alpha 通道，
         //                圆角外面会变成不透明的直角（这是之前 Linux 没圆角的原因）
-        //   macOS      → 无边框后同样自己裁圆角
-        //
-        // 场景必须填透明：否则 JavaFX 的纯色背景会画满整个窗口矩形，
-        // 圆角外面那圈就变成不透明的直角，把圆角盖掉。
+        //   macOS      → 使用系统原生窗口（DECORATED），圆角/阴影由系统处理，
+        //                不需要自绘圆角和透明场景
         if (Theme.ROUNDED && !nativeChrome) {
             scene.setFill(javafx.scene.paint.Color.TRANSPARENT);
             root.setStyle("-fx-background-color: transparent;");
@@ -98,9 +96,11 @@ public final class MainWindow {
         // 全窗口拖拽导入整合包
         setupGlobalDragDrop(scene);
 
-        // 无边框窗口：Linux 用 TRANSPARENT 才有透明通道（否则圆角失效），
-        // 其它平台用 UNDECORATED 即可。
-        if (Constants.isLinux() && Theme.ROUNDED) {
+        // 窗口样式：macOS 用默认 DECORATED（要有原生标题栏才有三个点）；
+        // Linux 用 TRANSPARENT 才能有透明通道（圆角）；其它用 UNDECORATED。
+        if (Constants.isMac()) {
+            // 不调用 initStyle，保持默认 DECORATED
+        } else if (Constants.isLinux() && Theme.ROUNDED) {
             stage.initStyle(StageStyle.TRANSPARENT);
         } else {
             stage.initStyle(StageStyle.UNDECORATED);
@@ -121,6 +121,16 @@ public final class MainWindow {
         try {
             stage.centerOnScreen();
         } catch (Exception ignored) {
+        }
+
+        // macOS：系统标题栏透明化 + 内容铺满，让原生三个点浮在品牌栏上
+        if (Constants.isMac()) {
+            try {
+                boolean ok = MacTitleBar.attach(stage);
+                Log.info("macOS 原生标题栏: " + (ok ? "已启用" : "失败，使用普通系统标题栏"));
+            } catch (Throwable t) {
+                Log.warn("macOS 原生标题栏初始化异常: " + t);
+            }
         }
 
         Log.info("主窗口已显示");
@@ -291,8 +301,8 @@ public final class MainWindow {
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(0, 0, 0, 12));
 
-        // macOS 用系统原生标题栏，红黄绿三个点由系统画，
-        // 所以这里只做一条顶部的导航条，不再画窗口按钮。
+        // macOS：使用系统原生标题栏（由 MacTitleBar 把标题栏透明化、内容铺满），
+        // 红黄绿三个点由系统绘制并浮在品牌栏上，左侧留出空间，不再自绘。
         boolean nativeChrome = Constants.useNativeTitleBar();
 
         // 图标
@@ -323,10 +333,8 @@ public final class MainWindow {
 
         // 窗口按钮
         if (Constants.isMac()) {
-            // macOS：左侧画红黄绿三个点（位置、配色、行为对齐系统红绿灯），
-            // 图标和标题因此要往右挪出空间。
-            bar.getChildren().add(0, buildTrafficLights());
-            bar.setPadding(new Insets(0, 0, 0, 0));
+            // 原生红黄绿点浮在品牌栏左侧，这里留出空间，不再自绘
+            bar.setPadding(new Insets(0, 0, 0, 78));
         } else {
             Button min = new Button("—");
             min.getStyleClass().addAll("win-btn");
