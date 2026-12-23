@@ -133,39 +133,73 @@ public class LauncherApp extends Application {
         buildPages(stage, "启动");
     }
 
-    /** 构建各页面并切到指定页面 */
+    /**
+     * 构建各页面并切到初始页面。
+     *
+     * <p>页面按帧分开建：每页构造都要扫描目录、建大量控件，
+     * 一次全建完会卡住刚显示的界面、点按钮没反应。</p>
+     */
     private void buildPages(Stage stage, String initialPage) {
         HomePage home = new HomePage(window, config);
         window.addPage("启动", () -> {
             window.contentHost().getChildren().setAll(home.root());
         });
+        window.switchTo("启动");
+        javafx.application.Platform.runLater(() -> buildDownloadPage(stage, initialPage));
+    }
 
-        DownloadPage download = new DownloadPage(window, config);
-        window.addPage("下载", () -> {
-            window.contentHost().getChildren().setAll(download.root());
-        });
+    private void buildDownloadPage(Stage stage, String initialPage) {
+        try {
+            DownloadPage download = new DownloadPage(window, config);
+            window.addPage("下载", () -> {
+                window.contentHost().getChildren().setAll(download.root());
+            });
+            // 全窗口拖拽导入整合包：拖到任意页面都能导入
+            window.setModpackDropHandler(download::importModpackFromPath);
+        } catch (Exception e) {
+            Log.error("构建下载页失败", e);
+        }
+        javafx.application.Platform.runLater(() -> buildServerPage(stage, initialPage));
+    }
 
-        // 全窗口拖拽导入整合包：拖到任意页面都能导入
-        window.setModpackDropHandler(download::importModpackFromPath);
+    private void buildServerPage(Stage stage, String initialPage) {
+        try {
+            ServerPage server = new ServerPage(window, config);
+            window.addPage("服务器", () -> {
+                window.contentHost().getChildren().setAll(server.root());
+                server.refreshServerList();
+            });
+        } catch (Exception e) {
+            Log.error("构建服务器页失败", e);
+        }
+        javafx.application.Platform.runLater(() -> buildTunnelPage(stage, initialPage));
+    }
 
-        ServerPage server = new ServerPage(window, config);
-        window.addPage("服务器", () -> {
-            window.contentHost().getChildren().setAll(server.root());
-            server.refreshServerList();
-        });
+    private void buildTunnelPage(Stage stage, String initialPage) {
+        try {
+            com.simplemc.launcher.ui.page.TunnelPage tunnel =
+                    new com.simplemc.launcher.ui.page.TunnelPage(window, config);
+            window.addPage("内网穿透", () -> {
+                window.contentHost().getChildren().setAll(tunnel.root());
+            });
+        } catch (Exception e) {
+            Log.error("构建内网穿透页失败", e);
+        }
+        javafx.application.Platform.runLater(() -> buildSettingsPage(stage, initialPage));
+    }
 
-        com.simplemc.launcher.ui.page.TunnelPage tunnel =
-                new com.simplemc.launcher.ui.page.TunnelPage(window, config);
-        window.addPage("内网穿透", () -> {
-            window.contentHost().getChildren().setAll(tunnel.root());
-        });
-
-        SettingsPage settings = new SettingsPage(window, config);
-        window.addPage("设置", () -> {
-            window.contentHost().getChildren().setAll(settings.root());
-        });
-
-        window.switchTo(initialPage);
+    private void buildSettingsPage(Stage stage, String initialPage) {
+        try {
+            SettingsPage settings = new SettingsPage(window, config);
+            window.addPage("设置", () -> {
+                window.contentHost().getChildren().setAll(settings.root());
+            });
+        } catch (Exception e) {
+            Log.error("构建设置页失败", e);
+        }
+        if (initialPage != null && !initialPage.isBlank() && !"启动".equals(initialPage)) {
+            window.switchTo(initialPage);
+        }
         Log.info("界面加载完成");
 
         // 后台自动检查更新

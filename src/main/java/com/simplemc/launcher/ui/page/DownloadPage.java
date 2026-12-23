@@ -142,8 +142,10 @@ public final class DownloadPage {
         CompletableFuture.runAsync(() -> {
             try {
                 List<VersionManager.VersionInfo> all = versionManager.listAllVersions();
+                // Python 分组要起进程，也在后台做完再交给 UI 线程
+                final java.util.Set<String> aprilIds = classifyByPython(all);
                 Platform.runLater(() -> {
-                    renderVersionGroups(all);
+                    renderVersionGroups(all, aprilIds);
                     window.setProgress("就绪", 0, "0%");
                 });
             } catch (Exception e) {
@@ -210,7 +212,8 @@ public final class DownloadPage {
     }
 
     /** 按 4 组渲染版本列表（正式版/预览版/远古版/愚人节版） */
-    private void renderVersionGroups(List<VersionManager.VersionInfo> all) {
+    private void renderVersionGroups(List<VersionManager.VersionInfo> all,
+                                     java.util.Set<String> aprilIds) {
         versionListBox.getChildren().clear();
 
         Map<String, List<VersionManager.VersionInfo>> groups = new LinkedHashMap<>();
@@ -219,9 +222,7 @@ public final class DownloadPage {
         groups.put("远古版", new ArrayList<>());
         groups.put("愚人节版", new ArrayList<>());
 
-        // 分组逻辑优先交给 Python（混编）：把清单传给脚本，由它判定愚人节版本。
-        // 没装 Python 或调用失败时自动回退到下面的 Java 实现。
-        java.util.Set<String> aprilIds = classifyByPython(all);
+        // aprilIds 由后台线程里的 classifyByPython 算好（Python 分组在那边做）
 
         for (VersionManager.VersionInfo v : all) {
             String type = v.type();
@@ -367,10 +368,9 @@ public final class DownloadPage {
         Runnable loadFirst = () -> {
             if (loaded[0]) return;
             loaded[0] = true;
-            // 直接全部列出，不再分页（去掉「加载更多」按钮）
-            for (int i = 0; i < list.size(); i++) {
-                content.getChildren().add(makeVersionRow(list.get(i)));
-            }
+            // 直接全部列出，不再分页（去掉「加载更多」按钮）；
+            // 但一次建几百行控件会卡住界面，所以分帧添加
+            addVersionRowsChunked(content, list, 0);
         };
 
         // 点击标题展开/收起
@@ -391,6 +391,18 @@ public final class DownloadPage {
 
         section.getChildren().addAll(header, content);
         return section;
+    }
+
+    /** 分帧添加版本行：每次 30 行，避免一次建几百个控件卡住界面 */
+    private void addVersionRowsChunked(VBox content, List<VersionManager.VersionInfo> list,
+                                       int from) {
+        int to = Math.min(list.size(), from + 30);
+        for (int i = from; i < to; i++) {
+            content.getChildren().add(makeVersionRow(list.get(i)));
+        }
+        if (to < list.size()) {
+            Platform.runLater(() -> addVersionRowsChunked(content, list, to));
+        }
     }
 
     /** 已知的愚人节版本 ID（发布日期为 4 月 1 日，作为辅助判据） */

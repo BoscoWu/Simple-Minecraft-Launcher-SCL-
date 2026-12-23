@@ -232,6 +232,30 @@ public final class AccountManager {
         return a;
     }
 
+    /**
+     * 只用已经缓存的资料拼账户，<b>不触发任何网络刷新</b>。
+     *
+     * <p>界面线程上刷新账户时用这个：令牌过期了也只是沿用旧值，
+     * 真正的刷新交给后台的定时检查 / 启动流程。</p>
+     */
+    public static Account cachedAccount(Session s) {
+        if (s == null) return null;
+        try {
+            MinecraftToken token = s.auth.getMinecraftToken().getCached();
+            MinecraftProfile profile = s.auth.getMinecraftProfile().getCached();
+            if (token == null || profile == null) return null;
+            Account a = new Account();
+            a.username = profile.getName();
+            a.uuid = profile.getId().toString().replace("-", "");
+            a.accessToken = token.getToken();
+            a.kind = "正版";
+            a.expiresAt = token.getExpireTimeMs();
+            return a;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** 令牌还剩多少毫秒 */
     public static long remainingMs(Session s) {
         try {

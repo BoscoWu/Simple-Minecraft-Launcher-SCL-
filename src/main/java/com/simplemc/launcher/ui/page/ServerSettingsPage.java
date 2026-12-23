@@ -359,16 +359,22 @@ public final class ServerSettingsPage {
         Label memNote = new Label("例：2G、512M。改完保存后，下次启动服务器生效。");
         memNote.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
 
-        JavaManager.JavaInfo jinfo = null;
-        try {
-            jinfo = JavaManager.pickBest(JavaManager.detectAll(), 17);
-        } catch (Exception ignored) {
-        }
-        Label javaLbl = new Label("服务器 Java："
-                + (jinfo == null ? "未检测到 Java 17+（启动时会用 PATH 里的 java）"
-                : jinfo.path() + "（Java " + jinfo.major() + "）"));
+        Label javaLbl = new Label("服务器 Java：检测中...");
         javaLbl.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         javaLbl.setWrapText(true);
+        // 探测 Java 会启动进程，放后台，避免点开「实例设置」时卡顿
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            JavaManager.JavaInfo found = null;
+            try {
+                found = JavaManager.pickBest(JavaManager.detectAll(), 17);
+            } catch (Exception ignored) {
+            }
+            final JavaManager.JavaInfo picked = found;
+            final String text = "服务器 Java："
+                    + (picked == null ? "未检测到 Java 17+（启动时会用 PATH 里的 java）"
+                    : picked.path() + "（Java " + picked.major() + "）");
+            Platform.runLater(() -> javaLbl.setText(text));
+        });
 
         Button save = new Button("保存");
         save.getStyleClass().add("btn-primary");

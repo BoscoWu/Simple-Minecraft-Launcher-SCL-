@@ -55,6 +55,8 @@ public final class HomePage {
     private final Button launchBtn = new Button("启动游戏");
 
     private AccountManager.Account account;
+    /** 正版账户缓存（避免界面线程调用 toAccount 触发网络刷新导致卡顿） */
+    private volatile AccountManager.Account premiumAccountCache;
     /** 正版登录会话（MinecraftAuth 的 JavaAuthManager），离线时 null */
     private AccountManager.Session premiumSession;
     /** 第三方（外置）登录账号，null 表示没用 */
@@ -306,9 +308,13 @@ public final class HomePage {
 
         if (premium) {
             name = premiumName;
-            try {
-                account = AccountManager.toAccount(premiumSession);
-            } catch (Exception e) {
+            // 只用缓存拼账户，绝不在这里同步刷新令牌（会卡界面）
+            AccountManager.Account cached = premiumAccountCache;
+            if (cached == null) cached = AccountManager.cachedAccount(premiumSession);
+            if (cached != null && cached.username != null && !cached.username.isBlank()) {
+                account = cached;
+                premiumAccountCache = cached;
+            } else {
                 account = AccountManager.offline(premiumName);
                 account.kind = "正版";
             }
@@ -344,16 +350,25 @@ public final class HomePage {
         loadAvatar(name);
     }
 
-    /** 正版会话可读时返回账户名，否则 null（读取失败视为不可用） */
+    /** 正版会话可读时返回账户名，否则 null（只读缓存，不触发网络） */
     private String premiumNameOrNull() {
         if (premiumSession == null) return null;
-        try {
-            String n = AccountManager.toAccount(premiumSession).username;
-            return n == null || n.isBlank() ? null : n;
-        } catch (Exception e) {
-            Log.warn("读取正版账户失败: " + e.getMessage());
-            return null;
+        AccountManager.Account cached = AccountManager.cachedAccount(premiumSession);
+        if (cached != null && cached.username != null && !cached.username.isBlank()) {
+            premiumAccountCache = cached;
+            return cached.username;
         }
+        cached = premiumAccountCache;
+        if (cached != null && cached.username != null && !cached.username.isBlank()) {
+            return cached.username;
+        }
+        // 最后用档案里保存的名字兜底
+        com.simplemc.launcher.core.AccountStore.Entry sel =
+                com.simplemc.launcher.core.AccountStore.selected();
+        if (sel != null && sel.isPremium() && sel.name != null && !sel.name.isBlank()) {
+            return sel.name;
+        }
+        return null;
     }
 
     /**
@@ -492,6 +507,7 @@ public final class HomePage {
      */
     private void useOfflineName() {
         premiumSession = null;
+        premiumAccountCache = null;
         AccountManager.clearSession();
         thirdPartyAccount = null;
         com.simplemc.launcher.core.YggdrasilAuth.clear();
@@ -682,6 +698,7 @@ public final class HomePage {
             showError("登录成功但读取账户信息失败", e.getMessage());
             return;
         }
+        premiumAccountCache = acc;
         config.set("username", acc.username)
                 .set("auth_mode", "正版")
                 .save();
@@ -854,6 +871,7 @@ public final class HomePage {
             try {
                 // 库内部判断过期，必要时自动续期
                 AccountManager.Account acc = AccountManager.toAccount(premiumSession);
+                premiumAccountCache = acc;
                 AccountManager.saveSession(premiumSession);
                 // 同步刷新档案里的正版会话，下次切换档案还能用
                 com.simplemc.launcher.core.AccountStore.Entry sel =
@@ -872,6 +890,7 @@ public final class HomePage {
                 Log.warn("会话已失效: " + ex.getMessage());
                 Platform.runLater(() -> {
                     premiumSession = null;
+                    premiumAccountCache = null;
                     AccountManager.clearSession();
                     config.set("auth_mode", "离线").save();
                     refreshAccount();
@@ -899,6 +918,7 @@ public final class HomePage {
     private void selectEntry(com.simplemc.launcher.core.AccountStore.Entry e) {
         if (e == null) return;
         premiumSession = null;
+        premiumAccountCache = null;
         thirdPartyAccount = null;
 
         if (e.isPremium()) {
@@ -907,14 +927,13 @@ public final class HomePage {
             if (s != null) {
                 premiumSession = s;
                 AccountManager.saveSession(s);
-                try {
-                    AccountManager.Account acc = AccountManager.toAccount(s);
-                    if (acc.username != null && !acc.username.isBlank()) {
-                        e.name = acc.username;
-                        e.uuid = acc.uuid;
+                AccountManager.Account cached = AccountManager.cachedAccount(s);
+                if (cached != null) {
+                    premiumAccountCache = cached;
+                    if (cached.username != null && !cached.username.isBlank()) {
+                        e.name = cached.username;
+                        e.uuid = cached.uuid;
                     }
-                } catch (Exception ex) {
-                    Log.warn("读取档案正版会话失败: " + ex.getMessage());
                 }
             } else {
                 Log.warn("档案 " + e.name + " 的正版会话已失效");
@@ -1184,107 +1203,127 @@ public final class HomePage {
             return;
         }
 
-        // 选 Java。
-        // 优先用版本 JSON 里声明的 javaVersion.majorVersion，
-        // 按版本号猜对新命名（26.x）会算错（实测 26.4-pre-1 被算成 Java 8）。
-        // 版本 JSON 要从实例所在目录读，额外添加的目录也适用。
+        // 所有可能阻塞的操作（读 JSON、探测 Java、刷新正版令牌、准备 authlib）
+        // 都放到后台线程，点击「启动游戏」后界面不会卡住。
         final java.nio.file.Path mcDir = currentMcDir();
-        int required = 17;
-        try {
-            com.fasterxml.jackson.databind.JsonNode vjson = readVersionJsonIn(mcDir, versionId);
-            required = JavaManager.requiredJavaMajor(versionId, vjson);
-        } catch (Exception e) {
-            com.simplemc.launcher.util.Log.warn(
-                    "读取版本 JSON 失败，按版本号推断 Java: " + e.getMessage());
-            required = JavaManager.requiredJavaMajor(
-                    new com.simplemc.launcher.core.InstanceManager(mcDir)
-                            .resolveBaseVersion(versionId));
-        }
-        com.simplemc.launcher.util.Log.info("该版本需要 Java " + required);
-        List<JavaManager.JavaInfo> javas = JavaManager.detectAll();
-        JavaManager.JavaInfo java = pickUserJava(javas, required);
-        if (java == null) {
-            // 没有满足要求的 Java —— 主动询问并自动下载，
-            // 不把用户丢到设置页自己找。
-            int need = required;
-            showJavaMissingError("需要 Java " + need,
-                    "这个版本需要 Java " + need + "，当前没有可用的。\n\n"
-                    + "点下面的按钮会自动下载安装（约 150 MB，从 Adoptium 官方源），"
-                    + "装完再点一次「启动游戏」即可。", need);
-            return;
-        }
+        final AccountManager.Account accSnap = account;
+        final AccountManager.Session premSnap = premiumSession;
+        final com.simplemc.launcher.core.YggdrasilAuth.Account thirdSnap = thirdPartyAccount;
+        window.setProgress("正在准备启动 " + versionId + " ...", 0.3, "");
 
-        GameLauncher.LaunchOptions opt = new GameLauncher.LaunchOptions();
-        opt.versionId = versionId;
-        opt.username = account != null ? account.username : config.getString("username");
-        opt.uuid = account != null ? account.uuid
-                : AccountManager.offlineUuid(opt.username);
-        opt.accessToken = account != null && account.isPremium()
-                ? account.accessToken : "0";
-
-        // 第三方（外置）登录：注入 authlib-injector，最多等 12 秒
-        if (thirdPartyAccount != null && thirdPartyAccount.username != null
-                && !thirdPartyAccount.username.isBlank()) {
-            opt.username = thirdPartyAccount.username;
-            opt.uuid = thirdPartyAccount.uuid;
-            opt.accessToken = thirdPartyAccount.accessToken;
-            opt.thirdParty = true;
-            try {
-                opt.authlibJar = com.simplemc.launcher.core.YggdrasilAuth
-                        .ensureInjector().toAbsolutePath().toString();
-                opt.authlibServer = thirdPartyAccount.apiRoot;
-                opt.authlibPrefetched = com.simplemc.launcher.core.YggdrasilAuth
-                        .prefetched(thirdPartyAccount);
-                Log.info("第三方登录: " + thirdPartyAccount.username
-                        + " @ " + thirdPartyAccount.apiRoot);
-            } catch (Exception e) {
-                Log.warn("准备 authlib-injector 失败: " + e.getMessage());
-                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            }
-        }
-
-        // 实例级覆盖优先，没有就用全局设置
-        var iopts = com.simplemc.launcher.core.InstanceMeta.options(config, mcDir, versionId);
-        String instMax = iopts.get("max_mem");
-        String instMin = iopts.get("min_mem");
-        opt.maxMemMb = parseIntSafe(
-                instMax != null ? instMax : config.getString("max_mem"), 2048);
-        opt.minMemMb = parseIntSafe(
-                instMin != null ? instMin : config.getString("min_mem"), 1024);
-        if (instMax != null) {
-            Log.info("内存使用实例设置: Xmx=" + opt.maxMemMb + "MB, Xms=" + opt.minMemMb + "MB");
-        }
-
-        // Java：实例指定了就覆盖全局挑选的结果
-        String instJava = iopts.get("java");
-        if (instJava != null && !instJava.isBlank()
-                && Files.isRegularFile(Path.of(instJava))) {
-            opt.javaPath = instJava;
-            Log.info("Java 使用实例设置: " + instJava);
-        } else {
-            opt.javaPath = java.path();
-        }
-
-        opt.jvmArgs = config.getString("jvm_args");
-        opt.gameArgs = config.getString("game_args");
-
-        String instTitle = iopts.get("window_title");
-        opt.windowTitle = (instTitle != null && !instTitle.isBlank())
-                ? instTitle : config.getString("window_title");
-
-        // 版本隔离：实例级覆盖 > 全局设置
-        String isoSetting = iopts.getOrDefault("isolate", config.getString("isolate_versions"));
-        opt.isolate = !"false".equalsIgnoreCase(isoSetting);
-        Log.info("版本隔离: " + (opt.isolate ? "开启" : "关闭")
-                + (iopts.containsKey("isolate") ? "（实例设置）" : "（全局设置）"));
-
-        window.setProgress("正在启动 " + versionId + " ...", 0.3, "");
         CompletableFuture.runAsync(() -> {
             try {
+                // ---- 选 Java ----
+                int required = 17;
+                try {
+                    com.fasterxml.jackson.databind.JsonNode vjson =
+                            readVersionJsonIn(mcDir, versionId);
+                    required = JavaManager.requiredJavaMajor(versionId, vjson);
+                } catch (Exception e) {
+                    Log.warn("读取版本 JSON 失败，按版本号推断 Java: " + e.getMessage());
+                    required = JavaManager.requiredJavaMajor(
+                            new com.simplemc.launcher.core.InstanceManager(mcDir)
+                                    .resolveBaseVersion(versionId));
+                }
+                Log.info("该版本需要 Java " + required);
+                List<JavaManager.JavaInfo> javas = JavaManager.detectAll();
+                JavaManager.JavaInfo java = pickUserJava(javas, required);
+                if (java == null) {
+                    int need = required;
+                    Platform.runLater(() -> showJavaMissingError("需要 Java " + need,
+                            "这个版本需要 Java " + need + "，当前没有可用的。\n\n"
+                                    + "点下面的按钮会自动下载安装（约 150 MB，从 Adoptium 官方源），"
+                                    + "装完再点一次「启动游戏」即可。", need));
+                    return;
+                }
+
+                GameLauncher.LaunchOptions opt = new GameLauncher.LaunchOptions();
+                opt.versionId = versionId;
+                opt.username = accSnap != null ? accSnap.username : config.getString("username");
+                opt.uuid = accSnap != null ? accSnap.uuid
+                        : AccountManager.offlineUuid(opt.username);
+                opt.accessToken = accSnap != null && accSnap.isPremium()
+                        ? accSnap.accessToken : "0";
+
+                // 正版：令牌可能过期，在后台线程用 toAccount 刷新
+                if (premSnap != null) {
+                    try {
+                        AccountManager.Account fresh = AccountManager.toAccount(premSnap);
+                        if (fresh != null && fresh.username != null) {
+                            opt.username = fresh.username;
+                            opt.uuid = fresh.uuid;
+                            opt.accessToken = fresh.accessToken;
+                            premiumAccountCache = fresh;
+                        }
+                    } catch (Exception e) {
+                        Log.warn("刷新正版令牌失败（沿用现有令牌）: " + e.getMessage());
+                    }
+                }
+
+                // 第三方（外置）登录：注入 authlib-injector
+                if (thirdSnap != null && thirdSnap.username != null
+                        && !thirdSnap.username.isBlank()) {
+                    opt.username = thirdSnap.username;
+                    opt.uuid = thirdSnap.uuid;
+                    opt.accessToken = thirdSnap.accessToken;
+                    opt.thirdParty = true;
+                    try {
+                        opt.authlibJar = com.simplemc.launcher.core.YggdrasilAuth
+                                .ensureInjector().toAbsolutePath().toString();
+                        opt.authlibServer = thirdSnap.apiRoot;
+                        opt.authlibPrefetched = com.simplemc.launcher.core.YggdrasilAuth
+                                .prefetched(thirdSnap);
+                        Log.info("第三方登录: " + thirdSnap.username
+                                + " @ " + thirdSnap.apiRoot);
+                    } catch (Exception e) {
+                        Log.warn("准备 authlib-injector 失败: " + e.getMessage());
+                        if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                    }
+                }
+
+                // 实例级覆盖优先，没有就用全局设置
+                var iopts = com.simplemc.launcher.core.InstanceMeta.options(config, mcDir, versionId);
+                String instMax = iopts.get("max_mem");
+                String instMin = iopts.get("min_mem");
+                opt.maxMemMb = parseIntSafe(
+                        instMax != null ? instMax : config.getString("max_mem"), 2048);
+                opt.minMemMb = parseIntSafe(
+                        instMin != null ? instMin : config.getString("min_mem"), 1024);
+                if (instMax != null) {
+                    Log.info("内存使用实例设置: Xmx=" + opt.maxMemMb + "MB, Xms="
+                            + opt.minMemMb + "MB");
+                }
+
+                // Java：实例指定了就覆盖全局挑选的结果
+                String instJava = iopts.get("java");
+                if (instJava != null && !instJava.isBlank()
+                        && Files.isRegularFile(Path.of(instJava))) {
+                    opt.javaPath = instJava;
+                    Log.info("Java 使用实例设置: " + instJava);
+                } else {
+                    opt.javaPath = java.path();
+                }
+
+                opt.jvmArgs = config.getString("jvm_args");
+                opt.gameArgs = config.getString("game_args");
+
+                String instTitle = iopts.get("window_title");
+                opt.windowTitle = (instTitle != null && !instTitle.isBlank())
+                        ? instTitle : config.getString("window_title");
+
+                // 版本隔离：实例级覆盖 > 全局设置
+                String isoSetting = iopts.getOrDefault("isolate",
+                        config.getString("isolate_versions"));
+                opt.isolate = !"false".equalsIgnoreCase(isoSetting);
+                Log.info("版本隔离: " + (opt.isolate ? "开启" : "关闭")
+                        + (iopts.containsKey("isolate") ? "（实例设置）" : "（全局设置）"));
+
                 // 用实例所在目录来启动（额外添加的 .minecraft 也能直接跑）
                 GameLauncher launcher = mcDir.equals(Constants.MC_DIR)
                         ? gameLauncher : new GameLauncher(mcDir);
                 activeLauncher = launcher;
+                Platform.runLater(() -> window.setProgress(
+                        "正在启动 " + versionId + " ...", 0.6, ""));
                 Process p = launcher.launch(opt);
                 Platform.runLater(() -> {
                     setGameRunning(true);
@@ -1325,7 +1364,7 @@ public final class HomePage {
                     if (msg.contains("UnsupportedClassVersionError") && fromClassVer > 0) {
                         showJavaMissingError("无法启动",
                                 "游戏是用 Java " + fromClassVer + " 编译的，"
-                                + "当前 Java 版本过低。\n\n点击下面的按钮自动下载安装。",
+                                        + "当前 Java 版本过低。\n\n点击下面的按钮自动下载安装。",
                                 fromClassVer);
                         return;
                     }

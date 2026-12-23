@@ -328,16 +328,19 @@ public final class ServerPage {
             }
         }
 
-        // 选 Java
-        List<JavaManager.JavaInfo> javas = JavaManager.detectAll();
-        JavaManager.JavaInfo java = JavaManager.pickBest(javas, 17);
-        String javaBin = java != null ? java.path() : "java";
-
         String maxMem = config.getString("server_max_mem");
         String minMem = config.getString("server_min_mem");
 
         CompletableFuture.runAsync(() -> {
             try {
+                // Java 探测要启动 java 进程，放到后台线程，避免点「启动」时卡住界面
+                String javaBin = "java";
+                try {
+                    List<JavaManager.JavaInfo> javas = JavaManager.detectAll();
+                    JavaManager.JavaInfo java = JavaManager.pickBest(javas, 17);
+                    if (java != null) javaBin = java.path();
+                } catch (Exception ignored) {
+                }
                 serverManager.start(serverId, javaBin, maxMem, minMem);
                 Platform.runLater(() -> {
                     window.setStatus("服务器运行中: " + serverId);
@@ -356,7 +359,14 @@ public final class ServerPage {
     // ---------------- 删除 ----------------
 
     private void deleteServer(String serverId) {
-        long size = serverManager.serverSize(serverId);
+        // 统计目录大小可能要遍历整个世界存档，放后台算，避免点击后卡住
+        CompletableFuture.runAsync(() -> {
+            long size = serverManager.serverSize(serverId);
+            Platform.runLater(() -> confirmDeleteServer(serverId, size));
+        });
+    }
+
+    private void confirmDeleteServer(String serverId, long size) {
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
         confirm.setTitle("删除服务器");
         confirm.setHeaderText("确定要删除服务器吗？");
