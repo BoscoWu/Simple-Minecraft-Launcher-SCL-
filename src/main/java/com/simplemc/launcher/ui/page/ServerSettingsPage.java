@@ -127,6 +127,8 @@ public final class ServerSettingsPage {
             default -> buildProperties();
         };
         content.setCenter(body);
+        // 分区切换：淡入 + 轻微上移
+        com.simplemc.launcher.ui.UiAnimations.fadeSlideIn(body, 6, 160);
     }
 
     private Node scroll(Node body) {

@@ -40,6 +40,13 @@ public final class MainWindow {
     private final java.util.Map<String, Button> navButtons = new java.util.LinkedHashMap<>();
     private String currentPage = "";
     private double dragOffsetX, dragOffsetY;
+
+    // ---- 软动画状态 ----
+    private javafx.animation.Timeline pageAnim;
+    private javafx.scene.Node pageAnimNode;
+    private javafx.animation.Timeline overlayAnim;
+    private javafx.scene.control.ButtonBase pressedButton;
+    private int pressSeq;
     /** 主题刷新后的回调（由 LauncherApp 注册，用来重建各页面） */
     private Runnable onThemeChanged;
     /** 场景与外壳，主题实时切换时需要重新设置样式 */
@@ -95,6 +102,8 @@ public final class MainWindow {
 
         // 全窗口拖拽导入整合包
         setupGlobalDragDrop(scene);
+        // 全局按钮点击反馈
+        installButtonFeedback();
 
         // 窗口样式：macOS 用默认 DECORATED（要有原生标题栏才有三个点）；
         // Linux 用 TRANSPARENT 才能有透明通道（圆角）；其它用 UNDECORATED。
@@ -474,10 +483,31 @@ public final class MainWindow {
             b.getStyleClass().remove("nav-btn-active");
             if (k.equals(name)) b.getStyleClass().add("nav-btn-active");
         });
+        // 先把上一个页面可能没播完的淡入复位，避免留下半透明/偏移
+        stopPageAnim();
         try {
             show.run();
         } catch (Exception e) {
             Log.error("切换页面失败: " + name, e);
+        }
+        // 页面切换：淡入 + 轻轻上移
+        if (!contentHost.getChildren().isEmpty()) {
+            javafx.scene.Node pageRoot = contentHost.getChildren().get(0);
+            pageAnimNode = pageRoot;
+            pageAnim = UiAnimations.fadeSlideIn(pageRoot, 8, 200);
+        }
+    }
+
+    /** 停止页面淡入动画并把节点恢复原样 */
+    private void stopPageAnim() {
+        if (pageAnim != null) {
+            pageAnim.stop();
+            pageAnim = null;
+        }
+        if (pageAnimNode != null) {
+            pageAnimNode.setOpacity(1);
+            pageAnimNode.setTranslateY(0);
+            pageAnimNode = null;
         }
     }
 
@@ -554,14 +584,72 @@ public final class MainWindow {
         contentHost.getChildren().add(wrapper);
         // 保证在最上层
         wrapper.toFront();
+        // 覆盖层淡入 + 轻微上移
+        overlayAnim = UiAnimations.fadeSlideIn(wrapper, 12, 180);
     }
 
-    /** 关闭当前覆盖层 */
+    /** 关闭当前覆盖层（淡出后再移除） */
     public void closeOverlay() {
-        if (overlayNode != null) {
-            contentHost.getChildren().remove(overlayNode);
-            overlayNode = null;
+        javafx.scene.Node old = overlayNode;
+        overlayNode = null;
+        if (old == null) return;
+        if (overlayAnim != null) {
+            overlayAnim.stop();
+            overlayAnim = null;
         }
+        // 淡出期间不再拦截点击
+        old.setMouseTransparent(true);
+        overlayAnim = UiAnimations.fadeOut(old, 120,
+                () -> contentHost.getChildren().remove(old));
+    }
+
+    // ---------------- 按钮点击反馈 ----------------
+
+    /**
+     * 全局按钮点击反馈：在场景上装事件过滤器，所有 Button / ToggleButton
+     * 按下瞬间轻微缩小、松开弹回。用过滤器所以后建出来的按钮也自动生效。
+     */
+    private void installButtonFeedback() {
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
+            javafx.scene.Node node = findClickable(e.getTarget());
+            if (node == null || node.isDisabled()) return;
+            if (pressedButton != null && pressedButton != node) releasePressedButton();
+            pressedButton = (javafx.scene.control.ButtonBase) node;
+            UiAnimations.buttonScale(node, 0.96, 70);
+            // 兜底：手指一直按着或在窗口外松开时，超时自动弹回
+            final int seq = ++pressSeq;
+            javafx.animation.PauseTransition reset = new javafx.animation.PauseTransition(
+                    javafx.util.Duration.millis(400));
+            reset.setOnFinished(ev -> {
+                if (seq == pressSeq) releasePressedButton();
+            });
+            reset.play();
+        });
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> releasePressedButton());
+    }
+
+    private void releasePressedButton() {
+        javafx.scene.control.ButtonBase btn = pressedButton;
+        pressedButton = null;
+        if (btn != null) {
+            UiAnimations.buttonScale(btn, 1.0, 140);
+        }
+    }
+
+    /** 从点击目标往上找 ButtonBase（只处理按钮，不影响复选框等） */
+    private static javafx.scene.Node findClickable(javafx.event.EventTarget target) {
+        javafx.scene.Node n = target instanceof javafx.scene.Node
+                ? (javafx.scene.Node) target : null;
+        int depth = 0;
+        while (n != null && depth < 6) {
+            if (n instanceof javafx.scene.control.Button
+                    || n instanceof javafx.scene.control.ToggleButton) {
+                return n;
+            }
+            n = n.getParent();
+            depth++;
+        }
+        return null;
     }
 
     public boolean hasOverlay() {

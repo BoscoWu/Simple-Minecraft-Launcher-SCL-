@@ -119,7 +119,10 @@ public final class DownloadPage {
             b.getStyleClass().remove("dl-nav-item-active");
             if (k.equals(cat)) b.getStyleClass().add("dl-nav-item-active");
         });
-        contentArea.getChildren().setAll(pages.get(cat));
+        javafx.scene.Node page = pages.get(cat);
+        contentArea.getChildren().setAll(page);
+        // 分类切换：淡入 + 轻微上移
+        com.simplemc.launcher.ui.UiAnimations.fadeSlideIn(page, 8, 180);
     }
 
     // ---------------- 游戏页 ----------------
