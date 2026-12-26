@@ -61,21 +61,23 @@ public final class Theme {
         }
 
         /* ---------- 顶部栏 ---------- */
+        /* 全平台统一 30px（与 macOS 系统标题栏同高，原生三个点比例协调） */
         .titlebar {
             -fx-background-color: %PRIMARY%;
-            -fx-pref-height: 44;
-            -fx-min-height: 44;
+            -fx-pref-height: 30;
+            -fx-min-height: 30;
+            -fx-max-height: 30;
         }
         .titlebar-label {
             -fx-text-fill: white;
-            -fx-font-size: 17px;
+            -fx-font-size: 14px;
             -fx-font-weight: bold;
         }
         .nav-btn {
             -fx-background-color: transparent;
             -fx-text-fill: %TEXT_ON_PRIMARY_DIM%;
-            -fx-font-size: 14px;
-            -fx-padding: 6 16 6 16;
+            -fx-font-size: 12.5px;
+            -fx-padding: 4 12 4 12;
             -fx-background-radius: %RAD%;
             -fx-cursor: hand;
         }
@@ -87,18 +89,15 @@ public final class Theme {
             -fx-background-color: %PRIMARY_LIGHT%;
             -fx-text-fill: white;
         }
-        /* macOS：品牌栏与系统标题栏同高（约 30px），导航按钮相应缩小 */
-        .nav-btn-mac {
-            -fx-font-size: 12.5px;
-            -fx-padding: 4 12 4 12;
-        }
         .win-btn {
             -fx-background-color: transparent;
             -fx-text-fill: white;
-            -fx-font-size: 15px;
-            -fx-pref-width: 44;
-            -fx-pref-height: 44;
+            -fx-font-size: 13.5px;
+            -fx-pref-width: 40;
+            -fx-pref-height: 30;
+            -fx-max-height: 30;
             -fx-background-radius: 0;
+            -fx-padding: 0;
             -fx-cursor: hand;
         }
         .win-btn:hover {
