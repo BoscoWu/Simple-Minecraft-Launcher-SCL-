@@ -80,6 +80,12 @@ public final class Modrinth {
     /** 文件条目 */
     public record FileEntry(String url, String filename, String sha1, long size) {}
 
+    /** 项目的一个版本（附带主文件） */
+    public record ProjectVersion(String id, String name, String versionNumber,
+                                 String versionType, String datePublished, long downloads,
+                                 List<String> gameVersions, List<String> loaders,
+                                 FileEntry file) {}
+
     private Modrinth() {}
 
     /**
@@ -241,6 +247,59 @@ public final class Modrinth {
                 chosen.path("hashes").path("sha1").asText(""),
                 chosen.path("size").asLong(0)
         );
+    }
+
+    /**
+     * 获取项目的全部版本（含主文件），按 Modrinth 返回顺序（最新在前）。
+     *
+     * <p>用于资源下载页：列出项目支持的所有游戏版本/加载器，而不是本地已安装的版本。</p>
+     */
+    public static List<ProjectVersion> allVersions(String slugOrId) throws Exception {
+        JsonNode arr = versions(slugOrId);
+        List<ProjectVersion> out = new ArrayList<>();
+        if (arr == null || !arr.isArray()) return out;
+        for (JsonNode v : arr) {
+            JsonNode files = v.path("files");
+            if (!files.isArray() || files.isEmpty()) continue;
+            JsonNode chosen = files.get(0);
+            for (JsonNode f : files) {
+                if (f.path("primary").asBoolean(false)) {
+                    chosen = f;
+                    break;
+                }
+            }
+            FileEntry file = new FileEntry(
+                    chosen.path("url").asText(""),
+                    chosen.path("filename").asText(""),
+                    chosen.path("hashes").path("sha1").asText(""),
+                    chosen.path("size").asLong(0));
+            if (file.url().isBlank() || file.filename().isBlank()) continue;
+            List<String> gv = new ArrayList<>();
+            JsonNode garr = v.path("game_versions");
+            if (garr.isArray()) {
+                for (JsonNode g : garr) {
+                    String s = g.asText("");
+                    if (!s.isBlank()) gv.add(s);
+                }
+            }
+            List<String> ld = new ArrayList<>();
+            JsonNode larr = v.path("loaders");
+            if (larr.isArray()) {
+                for (JsonNode l : larr) {
+                    String s = l.asText("");
+                    if (!s.isBlank()) ld.add(s);
+                }
+            }
+            out.add(new ProjectVersion(
+                    v.path("id").asText(""),
+                    v.path("name").asText(""),
+                    v.path("version_number").asText(""),
+                    v.path("version_type").asText(""),
+                    v.path("date_published").asText(""),
+                    v.path("downloads").asLong(0),
+                    gv, ld, file));
+        }
+        return out;
     }
 
     /** 获取项目详情 */

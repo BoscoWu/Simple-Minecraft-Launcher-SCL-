@@ -1361,6 +1361,11 @@ public final class DownloadPage {
         Label meta = new Label("⬇ " + Modrinth.formatDownloads(hit.downloads()));
         meta.getStyleClass().add("muted");
         info.getChildren().addAll(name, desc, meta);
+        // 点击图标/名称/简介也能打开资源详情（查看全部支持版本）
+        iconBox.setCursor(javafx.scene.Cursor.HAND);
+        info.setCursor(javafx.scene.Cursor.HAND);
+        iconBox.setOnMouseClicked(e -> doDownloadMod(hit, category));
+        info.setOnMouseClicked(e -> doDownloadMod(hit, category));
 
         Button action = new Button("下载");
         action.getStyleClass().add("btn-primary");
@@ -1428,40 +1433,13 @@ public final class DownloadPage {
      * <p>下载页的五类内容（模组/整合包/数据包/资源包/光影包）都走这里。</p>
      */
     private void showVersionChoice(Modrinth.Hit hit, String category) {
-        // 整合包：不需要选已安装版本，直接按项目自身依赖装成独立实例
-        if ("整合包".equals(category)) {
-            doInstallModpack(hit);
-            return;
-        }
-
-        String titleText = switch (category) {
-            case "模组" -> "选择安装模组的版本";
-            case "数据包" -> "选择目标世界所在的版本";
-            case "资源包" -> "选择安装资源包的版本";
-            case "光影包" -> "选择安装光影包的版本";
-            default -> "选择版本";
-        };
-
-        CompletableFuture.runAsync(() -> {
-            List<String> installed = versionManager.installedVersions();
-            Platform.runLater(() -> {
-                VersionPicker picker = new VersionPicker();
-                VBox pickPage = picker.build(titleText, hit, installed,
-                        // 返回：重新显示对应分类页
-                        () -> showCategory(category),
-                        // 选中版本
-                        (versionId, isInstalled) -> {
-                            if (!isInstalled) {
-                                alert(Alert.AlertType.INFORMATION,
-                                        "该版本尚未安装。\n请先到「游戏」分类安装 "
-                                        + versionId + "，再回来下载 " + category + "。");
-                                return;
-                            }
-                            doDownloadToVersion(hit, category, versionId);
-                        });
-                contentArea.getChildren().setAll(pickPage);
-            });
-        });
+        // 资源下载详情：列出项目支持的全部版本（不只已安装版本），
+        // 支持快照版分类和系统另存为对话框；
+        // 模组 / 整合包 / 数据包 / 资源包 / 光影包统一走这里
+        ResourceDetailPage detail = new ResourceDetailPage(
+                window, config, hit, category, () -> showCategory(category));
+        contentArea.getChildren().setAll(detail.root());
+        com.simplemc.launcher.ui.UiAnimations.fadeSlideIn(detail.root(), 8, 180);
     }
 
     /**
