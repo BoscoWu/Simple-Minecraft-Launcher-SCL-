@@ -70,7 +70,13 @@ public final class InstanceSettingsPage {
 
     private String displayName() {
         String custom = InstanceMeta.displayName(config, dir, id);
-        return custom != null ? custom : id;
+        if (custom != null && !custom.isBlank()) return custom;
+        try {
+            String n = new com.simplemc.launcher.core.InstanceManager(dir).displayName(id);
+            if (n != null && !n.isBlank()) return n;
+        } catch (Exception ignored) {
+        }
+        return id;
     }
 
     /** 这个实例实际使用的游戏目录（只读判断，不创建） */

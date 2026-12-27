@@ -488,13 +488,33 @@ public final class HomePage {
             versionLabel.setText("未选择版本");
             return;
         }
-        // 优先显示实例的可读名（如 "1.21.1 - Fabric 0.20.1"）
+        // 与「实例设置」保持同一套显示名：
+        // 1) 自定义实例名（InstanceMeta） 2) 整合包自带名称（sclModpack.name） 3) 版本 ID
+        java.nio.file.Path dir = currentMcDir();
+        String display = null;
         try {
-            InstanceManager im = new InstanceManager(Constants.MC_DIR);
-            String display = im.displayName(cur);
-            versionLabel.setText(display == null || display.isBlank() ? cur : display);
+            display = com.simplemc.launcher.core.InstanceMeta.displayName(config, dir, cur);
         } catch (Exception e) {
-            versionLabel.setText(cur);
+            Log.warn("读取实例名称失败: " + e.getMessage());
+        }
+        if (display == null || display.isBlank()) {
+            try {
+                InstanceManager im = new InstanceManager(dir);
+                String n = im.displayName(cur);
+                if (n != null && !n.isBlank()) display = n;
+            } catch (Exception e) {
+                Log.warn("读取版本显示名失败: " + e.getMessage());
+            }
+        }
+        versionLabel.setText(display == null || display.isBlank() ? cur : display);
+    }
+
+    /** 每次切换到启动页时调用：刷新版本/实例名称标签 */
+    public void refreshOnShow() {
+        try {
+            refreshVersionLabel();
+        } catch (Exception e) {
+            Log.warn("刷新启动页失败: " + e.getMessage());
         }
     }
 
@@ -1648,7 +1668,8 @@ public final class HomePage {
         InstanceSettingsPage page = new InstanceSettingsPage(
                 window, config, dir, id, base, detectLoaderType(dir, id),
                 () -> {
-                    // 改名 / 收藏 / 删除之后刷新实例列表
+                    // 改名 / 收藏 / 删除之后刷新实例列表和启动页标签
+                    refreshVersionLabel();
                     showInstancePicker();
                 });
         window.showOverlay(page.build());

@@ -587,28 +587,6 @@ public final class SettingsPage {
         updateBox.getChildren().addAll(updateRow, autoUpdate);
         page.getChildren().add(sectionCard("启动器更新", updateBox));
 
-        // ---------- 日志 ----------
-        VBox logBox = new VBox(8);
-        logArea = new TextArea();
-        logArea.setEditable(false);
-        logArea.setPrefHeight(160);
-        logArea.setStyle("-fx-font-family: 'Consolas',monospace; -fx-font-size: 11px;");
-        Log.setUiSink(line -> Platform.runLater(() -> {
-            if (logArea != null) {
-                logArea.appendText(line + "\n");
-            }
-        }));
-        HBox logBtns = new HBox(8);
-        Button clearLog = new Button("清空");
-        clearLog.getStyleClass().add("btn-gray");
-        clearLog.setOnAction(e -> logArea.clear());
-        Button openLog = new Button("打开日志文件");
-        openLog.getStyleClass().add("btn-gray");
-        openLog.setOnAction(e -> openPath(Constants.LOG_FILE.toString()));
-        logBtns.getChildren().addAll(clearLog, openLog);
-        logBox.getChildren().addAll(logArea, logBtns);
-        page.getChildren().add(sectionCard("运行日志", logBox));
-
         // ---------- 底部按钮 ----------
         HBox bottomRow = new HBox(10);
         bottomRow.setAlignment(Pos.CENTER_RIGHT);

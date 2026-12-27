@@ -53,6 +53,7 @@ public final class MainWindow {
     private DownloadTaskPanel taskPanel;
     private javafx.scene.Node taskPanelOverlay;
     private javafx.animation.Timeline taskTick;
+    private int lastRunningTasks;
     /** 主题刷新后的回调（由 LauncherApp 注册，用来重建各页面） */
     private Runnable onThemeChanged;
     /** 场景与外壳，主题实时切换时需要重新设置样式 */
@@ -74,7 +75,6 @@ public final class MainWindow {
         shell = new BorderPane();
         shell.setTop(buildTitleBar());
         shell.setCenter(buildCenterWithDownloadFab());
-        shell.setBottom(buildProgressBar());
         root.setCenter(shell);
 
         // 初始窗口尺寸：macOS 的屏幕（逻辑分辨率）普遍比 Windows 小，
@@ -655,7 +655,8 @@ public final class MainWindow {
         if (downloadFab == null) return;
         int total = com.simplemc.launcher.core.DownloadTaskManager.size();
         int running = com.simplemc.launcher.core.DownloadTaskManager.runningCount();
-        boolean show = total > 0 && taskPanel == null;
+        // 只在有下载正在进行时显示圆形按钮；全部完成后面板自动回主页并隐藏
+        boolean show = running > 0 && taskPanel == null;
         downloadFab.setVisible(show);
         downloadFab.setManaged(show);
         if (fabBadge != null) {
@@ -686,6 +687,18 @@ public final class MainWindow {
         if (taskTick != null) return;
         taskTick = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
                 javafx.util.Duration.millis(250), e -> {
+                    int running = com.simplemc.launcher.core.DownloadTaskManager.runningCount();
+                    if (lastRunningTasks > 0 && running == 0) {
+                        // 全部下载结束：关闭任务面板、回到启动页、清理已完成任务，
+                        // 圆形下载按钮随之隐藏
+                        try {
+                            if (pages.containsKey("启动")) switchTo("启动");
+                        } catch (Exception ex) {
+                            Log.warn("下载完成后返回启动页失败: " + ex.getMessage());
+                        }
+                        com.simplemc.launcher.core.DownloadTaskManager.clearFinished();
+                    }
+                    lastRunningTasks = running;
                     refreshDownloadFab();
                     if (taskPanel != null) {
                         try {
@@ -782,17 +795,14 @@ public final class MainWindow {
         return bar;
     }
 
-    /** 更新全局进度 */
+    /**
+     * 更新全局进度。
+     *
+     * <p>底部进度栏已经移除，进度统一显示在右下角下载按钮和「任务管理」面板里；
+     * 这里保留方法签名作为兼容空实现，不再往界面线程排大量刷新任务。</p>
+     */
     public void setProgress(String text, double fraction, String percentText) {
-        Platform.runLater(() -> {
-            if (progressText != null) progressText.setText(text == null ? "" : text);
-            if (globalProgress != null) globalProgress.setProgress(
-                    Math.max(0, Math.min(1, fraction)));
-            if (progressPercent != null) {
-                progressPercent.setText(percentText != null ? percentText
-                        : String.format("%.0f%%", fraction * 100));
-            }
-        });
+        // no-op：进度由 DownloadTaskManager + 任务管理面板展示
     }
 
     /** 顶部状态文字 */

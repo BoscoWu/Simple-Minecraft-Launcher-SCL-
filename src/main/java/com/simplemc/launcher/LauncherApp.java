@@ -143,6 +143,8 @@ public class LauncherApp extends Application {
         HomePage home = new HomePage(window, config);
         window.addPage("启动", () -> {
             window.contentHost().getChildren().setAll(home.root());
+            // 安装/下载完成、实例改名后再回到启动页时，版本标签要跟着刷新
+            home.refreshOnShow();
         });
         window.switchTo("启动");
         javafx.application.Platform.runLater(() -> buildDownloadPage(stage, initialPage));
