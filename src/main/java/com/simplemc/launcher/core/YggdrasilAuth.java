@@ -200,15 +200,28 @@ public final class YggdrasilAuth {
     }
 
     /**
-     * 从第三方皮肤站的 Yggdrasil API 取头像。
-     *
-     * <p>流程：GET {apiRoot}/sessionserver/session/minecraft/profile/{uuid}
-     * → 解出 textures 的 base64 JSON → 拿 SKIN 皮肤图地址 → 下载皮肤，
-     * 裁剪头部（8,8 起 8x8）放大成 96x96 PNG。</p>
-     *
-     * @return PNG 字节；失败返回 null
+     * 从第三方皮肤站的 Yggdrasil API 取头像（合成脸部 + 帽子层）。
      */
     public static byte[] fetchAvatarPng(Account acc) {
+        byte[] skin = fetchSkinPng(acc);
+        if (skin == null) return null;
+        try {
+            return headPngFromSkin(skin);
+        } catch (Exception e) {
+            Log.warn("合成第三方头像失败: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 从第三方皮肤站的 Yggdrasil API 取完整皮肤 PNG 字节。
+     *
+     * <p>流程：GET {apiRoot}/sessionserver/session/minecraft/profile/{uuid}
+     * → 解出 textures 的 base64 JSON → 拿 SKIN 皮肤图地址 → 下载完整皮肤。</p>
+     *
+     * @return 完整皮肤图 PNG 字节；失败返回 null
+     */
+    public static byte[] fetchSkinPng(Account acc) {
         if (acc == null || acc.apiRoot == null || acc.apiRoot.isBlank()
                 || acc.uuid == null || acc.uuid.isBlank()) {
             return null;
@@ -217,53 +230,137 @@ public final class YggdrasilAuth {
             String uuid = acc.uuid.replace("-", "");
             String url = acc.apiRoot + "/sessionserver/session/minecraft/profile/" + uuid;
             JsonNode profile = Http.fetchJson(url, Duration.ofSeconds(15), null);
-
-            String skinUrl = "";
-            JsonNode props = profile.path("properties");
-            if (props.isArray()) {
-                for (JsonNode p : props) {
-                    if ("textures".equals(p.path("name").asText())) {
-                        String val = p.path("value").asText("");
-                        if (!val.isBlank()) {
-                            String json = new String(
-                                    Base64.getDecoder().decode(val), StandardCharsets.UTF_8);
-                            JsonNode tex = Http.MAPPER.readTree(json);
-                            skinUrl = tex.path("textures").path("SKIN").path("url").asText("");
-                        }
-                        break;
-                    }
-                }
-            }
+            String skinUrl = extractSkinUrl(profile);
             if (skinUrl.isBlank()) {
                 Log.warn("第三方 API 没有返回皮肤地址: " + url);
                 return null;
             }
-
-            var resp = Http.get(skinUrl, Duration.ofSeconds(15), null);
-            if (resp.statusCode() != 200) {
-                Log.warn("下载第三方皮肤失败: HTTP " + resp.statusCode());
-                return null;
-            }
-            return headPngFromSkin(resp.body());
+            return downloadSkin(skinUrl);
         } catch (Exception e) {
-            Log.warn("第三方头像加载失败: " + e.getMessage());
+            Log.warn("第三方皮肤加载失败: " + e.getMessage());
             return null;
         }
     }
 
+    /** 官方（Mojang）皮肤：按 UUID 查 sessionserver，公开接口，不需要令牌 */
+    public static byte[] fetchOfficialSkinPng(String uuid) {
+        if (uuid == null || uuid.isBlank()) return null;
+        try {
+            String id = uuid.replace("-", "");
+            JsonNode profile = Http.fetchJson(
+                    "https://sessionserver.mojang.com/session/minecraft/profile/" + id,
+                    Duration.ofSeconds(12), null);
+            String skinUrl = extractSkinUrl(profile);
+            if (skinUrl.isBlank()) return null;
+            return downloadSkin(skinUrl);
+        } catch (Exception e) {
+            Log.warn("获取正版皮肤失败: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** 按玩家名从 mcheads.org 取完整皮肤（离线 / 正版接口失败时兜底） */
+    public static byte[] fetchSkinByName(String name) {
+        if (name == null || name.isBlank()) return null;
+        try {
+            String url = "https://api.mcheads.org/skin/"
+                    + java.net.URLEncoder.encode(name.trim(), StandardCharsets.UTF_8);
+            var resp = Http.get(url, Duration.ofSeconds(12), null);
+            if (resp.statusCode() == 200 && resp.body() != null && resp.body().length > 32) {
+                return resp.body();
+            }
+        } catch (Exception e) {
+            Log.warn("按名字获取皮肤失败: " + e.getMessage());
+        }
+        return null;
+    }
+
+    /** 默认皮肤（Steve / Alex），与 PCL 一样用于离线/找不到皮肤的玩家 */
+    public static byte[] fetchDefaultSkin(String variant) {
+        return fetchSkinByName("Alex".equalsIgnoreCase(variant) ? "Alex" : "Steve");
+    }
+
+    /** 按玩家名取 2D 头像（只有脸部，最后的兜底） */
+    public static byte[] fetchHeadByName(String name) {
+        if (name == null || name.isBlank()) return null;
+        try {
+            String url = "https://api.mcheads.org/head/"
+                    + java.net.URLEncoder.encode(name.trim(), StandardCharsets.UTF_8) + "/256";
+            var resp = Http.get(url, Duration.ofSeconds(10), null);
+            if (resp.statusCode() == 200 && resp.body() != null) return resp.body();
+        } catch (Exception e) {
+            Log.warn("头像加载失败: " + e.getMessage());
+        }
+        return null;
+    }
+
+    private static String extractSkinUrl(JsonNode profile) throws Exception {
+        String skinUrl = "";
+        JsonNode props = profile.path("properties");
+        if (props.isArray()) {
+            for (JsonNode p : props) {
+                if ("textures".equals(p.path("name").asText())) {
+                    String val = p.path("value").asText("");
+                    if (!val.isBlank()) {
+                        String json = new String(
+                                Base64.getDecoder().decode(val), StandardCharsets.UTF_8);
+                        JsonNode tex = Http.MAPPER.readTree(json);
+                        skinUrl = tex.path("textures").path("SKIN").path("url").asText("");
+                    }
+                    break;
+                }
+            }
+        }
+        return skinUrl;
+    }
+
+    private static byte[] downloadSkin(String skinUrl) throws Exception {
+        var resp = Http.get(skinUrl, Duration.ofSeconds(15), null);
+        if (resp.statusCode() != 200) {
+            Log.warn("下载皮肤失败: HTTP " + resp.statusCode());
+            return null;
+        }
+        return resp.body();
+    }
+
     /**
-     * 从皮肤图里裁出头部（8,8 的 8x8 区域）并放大成 96x96 PNG（抽出来便于测试）。
+     * 从皮肤图裁出头部并合成头像（脸部 + 帽子层），放大成 96x96 PNG。
+     *
+     * <p>与 PCL / PCL-CE 的做法一致：</p>
+     * <ul>
+     *   <li>皮肤按 64x64 为基准，高清皮肤按 width/64 取缩放倍数</li>
+     *   <li>脸部区域是 (8,8) 起 8x8，画在输出头像中间、大小为 7/8（四周留 1/16 边距）</li>
+     *   <li>帽子层区域是 (40,8) 起 8x8，透明叠加、铺满整个头像（比脸大 1/8）</li>
+     *   <li>缩放用最近邻，保持像素风；皮肤不足 32x32 直接失败</li>
+     * </ul>
      */
     static byte[] headPngFromSkin(byte[] skinBytes) throws Exception {
+        return headPngFromSkin(skinBytes, 96);
+    }
+
+    public static byte[] headPngFromSkin(byte[] skinBytes, int headSize) throws Exception {
+        if (skinBytes == null || skinBytes.length == 0) return null;
         var src = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(skinBytes));
-        if (src == null || src.getWidth() < 16 || src.getHeight() < 16) return null;
-        var head = src.getSubimage(8, 8, 8, 8);
-        var out = new java.awt.image.BufferedImage(96, 96,
+        if (src == null || src.getWidth() < 32 || src.getHeight() < 32) return null;
+        int scale = Math.max(1, src.getWidth() / 64);
+        int unit = 8 * scale;
+        if (8 * scale + unit > src.getWidth() || 8 * scale + unit > src.getHeight()) return null;
+        var face = src.getSubimage(8 * scale, 8 * scale, unit, unit);
+        boolean hasHat = src.getWidth() >= 64 && src.getHeight() >= 32
+                && 40 * scale + unit <= src.getWidth();
+
+        var out = new java.awt.image.BufferedImage(headSize, headSize,
                 java.awt.image.BufferedImage.TYPE_INT_ARGB);
         var g = out.createGraphics();
         g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
                 java.awt.RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-        g.drawImage(head, 0, 0, 96, 96, null);
+        int inner = headSize - headSize / 8;
+        int offset = headSize / 16;
+        g.drawImage(face, offset, offset, inner, inner, null);
+        if (hasHat) {
+            var hat = src.getSubimage(40 * scale, 8 * scale, unit, unit);
+            g.drawImage(hat, 0, 0, headSize, headSize, null);
+        }
         g.dispose();
         var bos = new java.io.ByteArrayOutputStream();
         javax.imageio.ImageIO.write(out, "png", bos);

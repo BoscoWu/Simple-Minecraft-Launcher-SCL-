@@ -48,7 +48,9 @@ public final class HomePage {
     private final Label playerStatus = new Label();
     /** 正版登录时显示只读玩家名（名字来自微软账户，不能在启动器里改） */
     private final Label playerNameReadOnly = new Label();
-    private final ImageView avatar = new ImageView();
+    private final ImageView avatarFace = new ImageView();
+    private final ImageView avatarHat = new ImageView();
+    private volatile int avatarRequestSeq;
     private final Label versionLabel = new Label();
     private final Label welcomeTitle = new Label("欢迎使用极简 MC 启动器");
     private final Label versionInfo = new Label();
@@ -74,7 +76,11 @@ public final class HomePage {
     private Label loginStatusLabel;
     private volatile boolean gameRunning = false;
     /** 头像缓存（每次定时刷新不重复请求） */
-    private final java.util.Map<String, Image> avatarCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, AvatarImages> avatarCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 合成头像：脸部底图 + 帽子层（帽子层可能为 null） */
+    private record AvatarImages(Image face, Image hat) {}
 
     /** 当前实际在跑的那个 launcher（可能是某个额外目录的实例） */
     private volatile GameLauncher activeLauncher;
@@ -194,10 +200,16 @@ public final class HomePage {
         StackPane avatarPane = new StackPane();
         avatarPane.setPrefSize(96, 96);
         avatarPane.setMaxSize(96, 96);
-        avatar.setFitWidth(96);
-        avatar.setFitHeight(96);
-        avatar.setPreserveRatio(true);
-        avatarPane.getChildren().add(avatar);
+        // 与 PCL 一致：脸部画在 7/8 大小，帽子层铺满 96x96（比脸大一圈）叠在上面
+        avatarFace.setFitWidth(84);
+        avatarFace.setFitHeight(84);
+        avatarFace.setPreserveRatio(true);
+        avatarFace.setSmooth(false);
+        avatarHat.setFitWidth(96);
+        avatarHat.setFitHeight(96);
+        avatarHat.setPreserveRatio(true);
+        avatarHat.setSmooth(false);
+        avatarPane.getChildren().addAll(avatarFace, avatarHat);
         VBox.setMargin(avatarPane, new Insets(6, 0, 4, 0));
         sidebar.getChildren().add(avatarPane);
 
@@ -421,51 +433,123 @@ public final class HomePage {
     }
 
     private void loadAvatar(String name) {
-        // 先用占位图
-        avatar.setImage(makePlaceholder());
+        // 先用占位图，真实皮肤到达后替换
+        avatarFace.setImage(makePlaceholder());
+        avatarHat.setImage(null);
+        final int seq = ++avatarRequestSeq;
+
         final com.simplemc.launcher.core.YggdrasilAuth.Account tp = thirdPartyAccount;
         final boolean third = tp != null && tp.apiRoot != null && !tp.apiRoot.isBlank()
-                && tp.uuid != null && !tp.uuid.isBlank();
-        final String key = third ? "tp:" + tp.apiRoot + ":" + tp.uuid : "name:" + name;
-        Image cached = avatarCache.get(key);
+                && tp.uuid != null && !tp.uuid.isBlank()
+                && tp.username != null && !tp.username.isBlank();
+        final boolean premium = premiumNameOrNull() != null;
+        final String uuid = account != null && account.uuid != null ? account.uuid : "";
+        final String key = third ? "tp:" + tp.apiRoot + ":" + tp.uuid
+                : premium ? "premium:" + uuid + ":" + name
+                : "name:" + name;
+        AvatarImages cached = avatarCache.get(key);
         if (cached != null) {
-            avatar.setImage(cached);
+            applyAvatar(cached);
             return;
         }
+
         CompletableFuture.runAsync(() -> {
-            byte[] bytes = null;
-            // 第三方账号：从它自己的皮肤站 API 取皮肤，裁剪头部
+            byte[] skin = null;
+            // 第三方账号：从它自己的皮肤站 API 取完整皮肤
             if (third) {
-                bytes = com.simplemc.launcher.core.YggdrasilAuth.fetchAvatarPng(tp);
+                skin = com.simplemc.launcher.core.YggdrasilAuth.fetchSkinPng(tp);
             }
-            // 正版 / 离线（或第三方失败）走按名字的头像服务
-            if (bytes == null) {
-                String url = "https://api.mcheads.org/head/" + name + "/256";
-                try {
-                    HttpClient c = HttpClient.newBuilder()
-                            .connectTimeout(java.time.Duration.ofSeconds(10)).build();
-                    HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                            .header("User-Agent", Constants.USER_AGENT)
-                            .timeout(java.time.Duration.ofSeconds(10))
-                            .GET().build();
-                    HttpResponse<byte[]> resp = c.send(req, HttpResponse.BodyHandlers.ofByteArray());
-                    if (resp.statusCode() == 200) bytes = resp.body();
-                } catch (Exception e) {
-                    Log.warn("头像加载失败: " + e.getMessage());
-                }
+            // 正版账号：按 UUID 从 Mojang sessionserver 取皮肤
+            if (skin == null && premium && !uuid.isBlank()) {
+                skin = com.simplemc.launcher.core.YggdrasilAuth.fetchOfficialSkinPng(uuid);
             }
-            if (bytes != null) {
-                try {
-                    Image img = new Image(new java.io.ByteArrayInputStream(bytes),
-                            96, 96, true, true);
-                    if (!img.isError()) {
-                        avatarCache.put(key, img);
-                        Platform.runLater(() -> avatar.setImage(img));
+            // 离线 / 以上失败：按玩家名取皮肤（mcheads.org 完整皮肤）
+            if (skin == null) {
+                skin = com.simplemc.launcher.core.YggdrasilAuth.fetchSkinByName(name);
+            }
+            AvatarImages imgs = skin == null ? null : splitSkin(skin);
+            if (imgs == null) {
+                // 与 PCL 一样：找不到皮肤时按 UUID 选默认 Steve/Alex 皮肤（仍带头部帽子层）
+                byte[] def = com.simplemc.launcher.core.YggdrasilAuth.fetchDefaultSkin(
+                        defaultSkinVariant(uuid));
+                if (def != null) imgs = splitSkin(def);
+            }
+            if (imgs == null) {
+                // 最后兜底：按名字取 2D 头像（只有脸，无帽子层）
+                byte[] head = com.simplemc.launcher.core.YggdrasilAuth.fetchHeadByName(name);
+                if (head != null) {
+                    try {
+                        Image img = new Image(new java.io.ByteArrayInputStream(head),
+                                96, 96, true, true);
+                        if (!img.isError()) imgs = new AvatarImages(img, null);
+                    } catch (Exception ignored) {
                     }
-                } catch (Exception ignored) {
                 }
+            }
+            final AvatarImages result = imgs;
+            if (result != null) {
+                avatarCache.put(key, result);
+                Platform.runLater(() -> {
+                    // 快速切换账号时，旧请求的结果不要覆盖新头像
+                    if (seq == avatarRequestSeq) applyAvatar(result);
+                });
             }
         });
+    }
+
+    private void applyAvatar(AvatarImages imgs) {
+        if (imgs == null) return;
+        avatarFace.setImage(imgs.face());
+        avatarHat.setImage(imgs.hat());
+    }
+
+    /**
+     * 按 PCL 的方式从完整皮肤中裁出脸部（8,8）和帽子层（40,8）。
+     *
+     * <p>支持 64x64 标准皮肤与高清皮肤（128x128 等，按 width/64 计算倍数）。
+     * 裁出来的图保持原始像素，由 ImageView 用最近邻放大，帽子层透明叠加。</p>
+     */
+    private static AvatarImages splitSkin(byte[] skin) {
+        try {
+            Image img = new Image(new java.io.ByteArrayInputStream(skin));
+            if (img.isError()) return null;
+            int w = (int) img.getWidth();
+            int h = (int) img.getHeight();
+            if (w < 32 || h < 32) return null;
+            int scale = Math.max(1, w / 64);
+            int unit = 8 * scale;
+            if (8 * scale + unit > w || 8 * scale + unit > h) return null;
+            javafx.scene.image.PixelReader pr = img.getPixelReader();
+            if (pr == null) return null;
+            javafx.scene.image.WritableImage face = new javafx.scene.image.WritableImage(
+                    pr, 8 * scale, 8 * scale, unit, unit);
+            javafx.scene.image.WritableImage hat = null;
+            if (w >= 64 && h >= 32 && 40 * scale + unit <= w
+                    && 8 * scale + unit <= h) {
+                hat = new javafx.scene.image.WritableImage(
+                        pr, 40 * scale, 8 * scale, unit, unit);
+            }
+            return new AvatarImages(face, hat);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** PCL 的默认皮肤选择：按 UUID 第 7/15/23 位十六进制是否为偶数判断 Steve/Alex */
+    private static String defaultSkinVariant(String uuid) {
+        try {
+            String id = uuid == null ? "" : uuid.replace("-", "");
+            if (id.length() >= 24) {
+                int a = Character.digit(id.charAt(7), 16);
+                int b = Character.digit(id.charAt(15), 16);
+                int c = Character.digit(id.charAt(23), 16);
+                if (a >= 0 && b >= 0 && c >= 0) {
+                    return ((a & 1) == 0 && (b & 1) == 0 && (c & 1) == 0) ? "Steve" : "Alex";
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "Steve";
     }
 
     private Image makePlaceholder() {
