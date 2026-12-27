@@ -155,6 +155,7 @@ public class LauncherApp extends Application {
             DownloadPage download = new DownloadPage(window, config);
             window.addPage("下载", () -> {
                 window.contentHost().getChildren().setAll(download.root());
+                download.playNavIntro();
             });
             // 全窗口拖拽导入整合包：拖到任意页面都能导入
             window.setModpackDropHandler(download::importModpackFromPath);

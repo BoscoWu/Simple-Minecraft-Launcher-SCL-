@@ -268,7 +268,17 @@ public final class ServerManager {
                 }
             } catch (Exception ignored) {
             } finally {
-                emitLog("[系统] 服务器已停止");
+                // 服务器关闭后写一行「服务器已关闭」到 logs/latest.log，
+                // 这样「日志」页和仪表盘的「日志输出」都能看到（包括重新打开页面时）
+                try {
+                    long ts = System.currentTimeMillis();
+                    String time = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+                            .format(java.time.Instant.ofEpochMilli(ts)
+                                    .atZone(java.time.ZoneId.systemDefault()));
+                    appendServerLogLine(dir, "[" + time + "] [系统] 服务器已关闭");
+                } catch (Exception ignored) {
+                }
+                emitLog("[系统] 服务器已关闭");
                 for (Runnable rr : exitListeners) {
                     try { rr.run(); } catch (Exception ignored) {}
                 }
@@ -276,6 +286,20 @@ public final class ServerManager {
         }, "server-log-reader");
         reader.setDaemon(true);
         reader.start();
+    }
+
+    /** 往服务器的 logs/latest.log 追加一行（文件不存在则创建） */
+    private static void appendServerLogLine(Path dir, String line) {
+        try {
+            Path logs = dir.resolve("logs");
+            Files.createDirectories(logs);
+            Files.writeString(logs.resolve("latest.log"),
+                    line + System.lineSeparator(), StandardCharsets.UTF_8,
+                    java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND);
+        } catch (Exception e) {
+            Log.warn("写入服务器日志失败: " + e.getMessage());
+        }
     }
 
     private Path findServerJar(Path dir) {

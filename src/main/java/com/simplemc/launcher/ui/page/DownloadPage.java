@@ -51,6 +51,7 @@ public final class DownloadPage {
 
     private final BorderPane root = new BorderPane();
     private final VBox navBox = new VBox(2);
+    private javafx.animation.Animation navAnim;
     private final StackPane contentArea = new StackPane();
     private final Map<String, Button> navButtons = new LinkedHashMap<>();
     private final Map<String, VBox> pages = new LinkedHashMap<>();
@@ -110,6 +111,25 @@ public final class DownloadPage {
         }
 
         showCategory("游戏");
+    }
+
+    /**
+     * 每次点击顶部「下载」标签时调用：左侧分类栏所有分类项
+     * 从左（屏幕外）往右（原位置）依次弹出。
+     */
+    public void playNavIntro() {
+        if (navAnim != null) {
+            navAnim.stop();
+            navAnim = null;
+        }
+        java.util.List<javafx.scene.Node> items = new java.util.ArrayList<>();
+        for (String cat : CATEGORIES) {
+            Button b = navButtons.get(cat);
+            if (b != null) items.add(b);
+        }
+        // 快速、近似同时弹出：每项 160ms，间隔仅 14ms
+        navAnim = com.simplemc.launcher.ui.UiAnimations
+                .staggerSlideInFromLeft(items, 240, 160, 14);
     }
 
     /** 切换分类 */
