@@ -815,16 +815,24 @@ public final class DownloadPage {
                                             String loaderVersion) {
         if (installing) return;
         installing = true;
+        final DownloadTaskManager.Task task = DownloadTaskManager.start(
+                loader != null && loader != LoaderInstaller.Loader.VANILLA
+                        ? "安装游戏 " + mcVersion + "（" + loader.display + "）"
+                        : "安装游戏 " + mcVersion);
 
         CompletableFuture.runAsync(() -> {
+            java.util.function.BooleanSupplier prevToken =
+                    Downloader.setCancelToken(task::isCancelled);
             try {
                 VanillaInstaller.Progress prog = new VanillaInstaller.Progress() {
                     @Override
                     public void onStage(String stage) {
+                        DownloadTaskManager.stage(task, stage);
                         Platform.runLater(() -> window.setProgress(stage, 0, ""));
                     }
                     @Override
                     public void onProgress(long cur, long total) {
+                        DownloadTaskManager.progress(task, cur, total);
                         double f = total > 0 ? (double) cur / total : 0;
                         Platform.runLater(() -> window.setProgress(
                                 "", f, String.format("%.0f%%", f * 100)));
@@ -843,6 +851,7 @@ public final class DownloadPage {
 
                 // 再装加载器
                 if (loader != LoaderInstaller.Loader.VANILLA) {
+                    DownloadTaskManager.stage(task, "安装 " + loader.display + "...");
                     Platform.runLater(() -> window.setProgress(
                             "安装 " + loader.display + "...", 0.9, ""));
                     List<JavaManager.JavaInfo> javas = JavaManager.detectAll();
@@ -853,38 +862,58 @@ public final class DownloadPage {
                     finalVersionId = switch (loader) {
                         case FABRIC -> loaderInstaller.installFabricLike(
                                 LoaderInstaller.Loader.FABRIC, mcVersion, loaderVersion,
-                                s -> Platform.runLater(() ->
-                                        window.setProgress(s, 0.9, "")));
+                                s -> {
+                                    DownloadTaskManager.stage(task, s);
+                                    Platform.runLater(() ->
+                                            window.setProgress(s, 0.9, ""));
+                                });
                         case QUILT -> loaderInstaller.installFabricLike(
                                 LoaderInstaller.Loader.QUILT, mcVersion, loaderVersion,
-                                s -> Platform.runLater(() ->
-                                        window.setProgress(s, 0.9, "")));
+                                s -> {
+                                    DownloadTaskManager.stage(task, s);
+                                    Platform.runLater(() ->
+                                            window.setProgress(s, 0.9, ""));
+                                });
                         case FORGE -> loaderInstaller.installForgeLike(
                                 LoaderInstaller.Loader.FORGE, mcVersion, loaderVersion,
-                                javaBin, s -> Platform.runLater(() ->
-                                        window.setProgress(s, 0.9, "")));
+                                javaBin, s -> {
+                                    DownloadTaskManager.stage(task, s);
+                                    Platform.runLater(() ->
+                                            window.setProgress(s, 0.9, ""));
+                                });
                         case NEOFORGE -> loaderInstaller.installForgeLike(
                                 LoaderInstaller.Loader.NEOFORGE, mcVersion, loaderVersion,
-                                javaBin, s -> Platform.runLater(() ->
-                                        window.setProgress(s, 0.9, "")));
+                                javaBin, s -> {
+                                    DownloadTaskManager.stage(task, s);
+                                    Platform.runLater(() ->
+                                            window.setProgress(s, 0.9, ""));
+                                });
                         default -> mcVersion;
                     };
                 }
 
                 final String vid = finalVersionId;
                 config.set("current_version", vid).save();
+                DownloadTaskManager.done(task);
                 Platform.runLater(() -> {
                     window.setProgress("安装完成: " + vid, 1.0, "100%");
                     window.setStatus("安装完成");
                     alert(Alert.AlertType.INFORMATION, "安装完成: " + vid);
                 });
             } catch (Exception e) {
+                DownloadTaskManager.fail(task, e.getMessage());
                 Log.error("安装失败", e);
                 Platform.runLater(() -> {
-                    window.setProgress("安装失败", 0, "0%");
-                    alert(Alert.AlertType.ERROR, "安装失败:\n" + e.getMessage());
+                    if (task.isCancelled()) {
+                        window.setProgress("安装已取消", 0, "0%");
+                        alert(Alert.AlertType.INFORMATION, "安装已取消");
+                    } else {
+                        window.setProgress("安装失败", 0, "0%");
+                        alert(Alert.AlertType.ERROR, "安装失败:\n" + e.getMessage());
+                    }
                 });
             } finally {
+                Downloader.setCancelToken(prevToken);
                 installing = false;
             }
         });
@@ -1163,6 +1192,8 @@ public final class DownloadPage {
             return;
         }
         importing = true;
+        final DownloadTaskManager.Task task = DownloadTaskManager.start(
+                "导入整合包: " + archive.getFileName());
 
         // 覆盖层显示进度
         javafx.scene.layout.BorderPane overlay = new javafx.scene.layout.BorderPane();
@@ -1193,11 +1224,16 @@ public final class DownloadPage {
         window.showOverlay(overlay);
 
         CompletableFuture.runAsync(() -> {
+            java.util.function.BooleanSupplier prevToken =
+                    Downloader.setCancelToken(task::isCancelled);
             try {
                 InstanceManager im = new InstanceManager(Constants.MC_DIR);
-                String instanceId = im.importModpack(archive,
-                        s -> Platform.runLater(() -> stageLabel.setText(s)));
+                String instanceId = im.importModpack(archive, s -> {
+                    DownloadTaskManager.stage(task, s);
+                    Platform.runLater(() -> stageLabel.setText(s));
+                });
 
+                DownloadTaskManager.done(task);
                 Platform.runLater(() -> {
                     window.closeOverlay();
                     importing = false;
@@ -1206,24 +1242,31 @@ public final class DownloadPage {
                     a.setTitle("导入成功");
                     a.setHeaderText("整合包已导入为独立实例");
                     a.setContentText("名称: " + display + "\n实例 ID: " + instanceId
-                            + "\n\n可以在「启动」页的「实例选择」中切换到这个实例。");
+                            + "\n\n可以在「启动」页的「实例选择」中切换到实例。");
                     a.initOwner(window.stage());
                     a.showAndWait();
                     // 自动设为当前版本
                     config.set("current_version", instanceId).save();
                 });
             } catch (Exception e) {
+                String detail = Downloader.describe(e);
+                DownloadTaskManager.fail(task, detail);
                 // 打印完整堆栈到日志，便于定位导入失败原因
                 Log.error("导入整合包失败: " + archive.getFileName()
-                        + " -> " + Downloader.describe(e), e);
-                String detail = Downloader.describe(e);
+                        + " -> " + detail, e);
                 Platform.runLater(() -> {
                     window.closeOverlay();
                     importing = false;
-                    alert(Alert.AlertType.ERROR,
-                            "导入失败:\n" + detail
-                            + "\n\n详细信息已写入日志:\n" + Constants.LOG_FILE);
+                    if (task.isCancelled()) {
+                        alert(Alert.AlertType.INFORMATION, "导入已取消");
+                    } else {
+                        alert(Alert.AlertType.ERROR,
+                                "导入失败:\n" + detail
+                                + "\n\n详细信息已写入日志:\n" + Constants.LOG_FILE);
+                    }
                 });
+            } finally {
+                Downloader.setCancelToken(prevToken);
             }
         });
     }
@@ -1413,8 +1456,13 @@ public final class DownloadPage {
      * </ul>
      */
     private void doDownloadToVersion(Modrinth.Hit hit, String category, String versionId) {
+        final DownloadTaskManager.Task task = DownloadTaskManager.start(
+                category + "下载: " + hit.title());
         CompletableFuture.runAsync(() -> {
+            java.util.function.BooleanSupplier prevToken =
+                    Downloader.setCancelToken(task::isCancelled);
             try {
+                DownloadTaskManager.stage(task, "获取下载地址...");
                 Platform.runLater(() -> window.setProgress(
                         "获取 " + hit.title() + " 的下载地址...", 0.2, ""));
 
@@ -1434,8 +1482,9 @@ public final class DownloadPage {
                 Modrinth.FileEntry file = Modrinth.fileFor(hit.slug(),
                         versionFilter, loaderFilter);
                 if (file == null) {
-                    Platform.runLater(() -> alert(Alert.AlertType.WARNING,
-                            "没有找到适用于 " + baseVer + " 的" + category));
+                    String msg = "没有找到适用于 " + baseVer + " 的" + category;
+                    DownloadTaskManager.fail(task, msg);
+                    Platform.runLater(() -> alert(Alert.AlertType.WARNING, msg));
                     return;
                 }
 
@@ -1444,6 +1493,7 @@ public final class DownloadPage {
                 if ("数据包".equals(category)) {
                     Path worldDir = chooseWorldDir(versionId);
                     if (worldDir == null) {
+                        DownloadTaskManager.cancel(task);
                         Platform.runLater(() -> window.setProgress("已取消", 0, "0%"));
                         return;
                     }
@@ -1461,9 +1511,11 @@ public final class DownloadPage {
 
                 Files.createDirectories(dest.getParent());
 
+                DownloadTaskManager.stage(task, "下载文件: " + file.filename());
                 Platform.runLater(() -> window.setProgress(
                         "下载 " + file.filename() + "...", 0.3, ""));
                 Downloader.download(Modrinth.withMirrors(file.url()), dest, (cur, total) -> {
+                    DownloadTaskManager.progress(task, cur, total);
                     double f = 0.3 + (total > 0 ? 0.7 * cur / total : 0.7);
                     Platform.runLater(() -> window.setProgress(
                             "下载 " + file.filename(), f,
@@ -1471,6 +1523,7 @@ public final class DownloadPage {
                 }, file.sha1());
 
                 Log.info(category + " 已下载到 " + dest);
+                DownloadTaskManager.done(task);
                 Platform.runLater(() -> {
                     window.setProgress("下载完成: " + file.filename(), 1.0, "100%");
                     alert(Alert.AlertType.INFORMATION,
@@ -1478,11 +1531,19 @@ public final class DownloadPage {
                             + "\n\n目标版本：" + versionId);
                 });
             } catch (Exception e) {
+                DownloadTaskManager.fail(task, e.getMessage());
                 Log.error("下载失败", e);
                 Platform.runLater(() -> {
-                    window.setProgress("下载失败", 0, "0%");
-                    alert(Alert.AlertType.ERROR, "下载失败:\n" + e.getMessage());
+                    if (task.isCancelled()) {
+                        window.setProgress("下载已取消", 0, "0%");
+                        alert(Alert.AlertType.INFORMATION, "下载已取消");
+                    } else {
+                        window.setProgress("下载失败", 0, "0%");
+                        alert(Alert.AlertType.ERROR, "下载失败:\n" + e.getMessage());
+                    }
                 });
+            } finally {
+                Downloader.setCancelToken(prevToken);
             }
         });
     }
@@ -1660,25 +1721,33 @@ public final class DownloadPage {
 
     /** 真正创建整合包实例 */
     private void installModpackInstance(Modrinth.Hit hit, String mcVer, String loader) {
+        final DownloadTaskManager.Task task =
+                DownloadTaskManager.start("安装整合包: " + hit.title());
         CompletableFuture.runAsync(() -> {
             java.util.concurrent.atomic.AtomicInteger step =
                     new java.util.concurrent.atomic.AtomicInteger(0);
+            java.util.function.BooleanSupplier prevToken =
+                    Downloader.setCancelToken(task::isCancelled);
             try {
+                DownloadTaskManager.stage(task, "安装基础版本 " + mcVer + "...");
                 Platform.runLater(() -> window.setProgress(
                         "安装基础版本 " + mcVer + "...", 0.1, ""));
 
                 InstanceManager im = new InstanceManager(Constants.MC_DIR);
                 // 安装基础版本 + 加载器
                 String baseId = im.installBase(mcVer, loader, "", s -> {
+                    DownloadTaskManager.stage(task, s);
                     int st = step.incrementAndGet();
                     Platform.runLater(() -> window.setProgress(s,
                             Math.min(0.85, 0.1 + st * 0.05), ""));
                 });
 
+                DownloadTaskManager.stage(task, "创建整合包实例...");
                 Platform.runLater(() -> window.setProgress(
                         "创建整合包实例...", 0.88, ""));
                 String instanceId = im.createInstance(baseId, hit.title(), loader);
 
+                DownloadTaskManager.done(task);
                 Platform.runLater(() -> {
                     window.setProgress("整合包安装完成: " + instanceId, 1.0, "100%");
                     alert(Alert.AlertType.INFORMATION,
@@ -1687,11 +1756,19 @@ public final class DownloadPage {
                 });
                 Log.info("整合包实例已创建: " + instanceId);
             } catch (Exception e) {
+                DownloadTaskManager.fail(task, e.getMessage());
                 Log.error("整合包安装失败", e);
                 Platform.runLater(() -> {
-                    window.setProgress("安装失败", 0, "0%");
-                    alert(Alert.AlertType.ERROR, "整合包安装失败:\n" + e.getMessage());
+                    if (task.isCancelled()) {
+                        window.setProgress("整合包安装已取消", 0, "0%");
+                        alert(Alert.AlertType.INFORMATION, "整合包安装已取消");
+                    } else {
+                        window.setProgress("安装失败", 0, "0%");
+                        alert(Alert.AlertType.ERROR, "整合包安装失败:\n" + e.getMessage());
+                    }
                 });
+            } finally {
+                Downloader.setCancelToken(prevToken);
             }
         });
     }

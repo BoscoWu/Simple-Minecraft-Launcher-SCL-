@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * 多线程分片下载器。
@@ -62,6 +63,33 @@ public final class Downloader {
      * 这类大文件（如 Java 运行时）改用单线程更可靠。</p>
      */
     private static final ThreadLocal<Boolean> FORCE_SINGLE = new ThreadLocal<>();
+
+    /**
+     * 取消令牌（线程本地）。下载前用 {@link #setCancelToken} 绑到当前任务，
+     * 下载过程中分片线程会继承它；返回 true 时尽快中止。
+     */
+    private static final ThreadLocal<BooleanSupplier> CANCEL_TOKEN = new ThreadLocal<>();
+
+    /** 设置取消令牌，返回之前的令牌（调用方在 finally 里恢复） */
+    public static BooleanSupplier setCancelToken(BooleanSupplier token) {
+        BooleanSupplier old = CANCEL_TOKEN.get();
+        if (token == null) CANCEL_TOKEN.remove(); else CANCEL_TOKEN.set(token);
+        return old;
+    }
+
+    public static BooleanSupplier cancelToken() {
+        return CANCEL_TOKEN.get();
+    }
+
+    /** 当前线程绑定的下载是否已经被取消 */
+    public static boolean isCancelled() {
+        BooleanSupplier c = CANCEL_TOKEN.get();
+        return c != null && c.getAsBoolean();
+    }
+
+    private static void checkCancelled() throws IOException {
+        if (isCancelled()) throw new IOException("下载已取消");
+    }
 
     /** 在单线程模式下执行一段下载逻辑 */
     public static <T> T singleThreaded(java.util.concurrent.Callable<T> task)
@@ -170,7 +198,9 @@ public final class Downloader {
         //    单段可以自动换源，而不是整个文件只能吊死在一个源上。
         long total = -1;
         List<String> rangeUrls = new ArrayList<>();
+        checkCancelled();
         for (String url : safe) {
+            checkCancelled();
             long size = d.probeSize(url);
             if (size > MIN_MULTI_SIZE) {
                 total = size;
@@ -191,6 +221,10 @@ public final class Downloader {
                 }
                 return dest;
             } catch (Exception e) {
+                if (isCancelled()) {
+                    Files.deleteIfExists(dest);
+                    throw new IOException("下载已取消");
+                }
                 last = e;
                 Log.warn("分片下载失败，退回单流: " + describe(e));
                 Files.deleteIfExists(dest);
@@ -199,6 +233,7 @@ public final class Downloader {
 
         // 2. 单流（不支持分片、或者分片全部失败时）
         for (String url : safe) {
+            checkCancelled();
             try {
                 d.singleStream(url, dest, progress);
                 if (expectedSha1 != null) {
@@ -210,6 +245,10 @@ public final class Downloader {
                 }
                 return dest;
             } catch (Exception e) {
+                if (isCancelled()) {
+                    Files.deleteIfExists(dest);
+                    throw new IOException("下载已取消");
+                }
                 last = e;
                 Log.warn("下载失败 " + shorten(url) + ": " + describe(e));
             }
@@ -333,6 +372,8 @@ public final class Downloader {
         AtomicLong done = new AtomicLong(already);
         long[] perSeg = new long[segCount];
         Object lock = new Object();
+        checkCancelled();
+        final BooleanSupplier inheritedToken = CANCEL_TOKEN.get();
 
         ExecutorService pool = Executors.newFixedThreadPool(segCount);
         List<Future<Void>> futures = new ArrayList<>();
@@ -342,19 +383,25 @@ public final class Downloader {
                 final long start = i * segSize;
                 final long end = (i == segCount - 1) ? total - 1 : (start + segSize - 1);
                 futures.add(pool.submit((Callable<Void>) () -> {
-                    Path p = partDir.resolve(idx + ".part");
-                    long initHave = Files.isRegularFile(p) ? Math.min(end - start + 1, Files.size(p)) : 0;
-                    perSeg[idx] = initHave;
-                    fetchSegment(urls, partDir, idx, start, end,
-                            got -> {
-                                synchronized (lock) {
-                                    long delta = got - perSeg[idx];
-                                    perSeg[idx] = got;
-                                    long now = done.addAndGet(delta);
-                                    if (progress != null) progress.onProgress(now, total);
-                                }
-                            });
-                    return null;
+                    BooleanSupplier prevToken = CANCEL_TOKEN.get();
+                    if (inheritedToken != null) CANCEL_TOKEN.set(inheritedToken);
+                    try {
+                        Path p = partDir.resolve(idx + ".part");
+                        long initHave = Files.isRegularFile(p) ? Math.min(end - start + 1, Files.size(p)) : 0;
+                        perSeg[idx] = initHave;
+                        fetchSegment(urls, partDir, idx, start, end,
+                                got -> {
+                                    synchronized (lock) {
+                                        long delta = got - perSeg[idx];
+                                        perSeg[idx] = got;
+                                        long now = done.addAndGet(delta);
+                                        if (progress != null) progress.onProgress(now, total);
+                                    }
+                                });
+                        return null;
+                    } finally {
+                        if (prevToken != null) CANCEL_TOKEN.set(prevToken); else CANCEL_TOKEN.remove();
+                    }
                 }));
             }
             for (Future<Void> f : futures) {
@@ -367,6 +414,7 @@ public final class Downloader {
             pool.shutdownNow();
         }
 
+        checkCancelled();
         // 合并：流式追加，别把每个分片整个读进内存
         try (RandomAccessFile out = new RandomAccessFile(dest.toFile(), "rw")) {
             out.setLength(0);
@@ -422,6 +470,7 @@ public final class Downloader {
         int attempts = 0;
         int maxAttempts = 8;
         while (attempts < maxAttempts) {
+            checkCancelled();
             attempts++;
             String url = urls.get((idx + attempts - 1) % urls.size());
             try {
@@ -458,6 +507,7 @@ public final class Downloader {
                     byte[] buf = new byte[64 * 1024];
                     int n;
                     while ((n = in.read(buf)) > 0) {
+                        if (isCancelled()) throw new IOException("下载已取消");
                         raf.write(buf, 0, n);
                         cur += n;
                         cb.update(cur);
@@ -469,11 +519,17 @@ public final class Downloader {
                 }
                 have = Files.size(segFile);
             } catch (Exception e) {
+                if (isCancelled()) throw new IOException("下载已取消");
                 have = Files.exists(segFile) ? Files.size(segFile) : 0;
                 if (attempts >= maxAttempts) throw e;
                 Log.warn("分片 " + idx + " 失败（" + shorten(url) + "），换源重试: "
                         + describe(e));
-                Thread.sleep(600L * attempts);
+                try {
+                    Thread.sleep(600L * attempts);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("下载已取消");
+                }
             }
         }
     }
@@ -533,11 +589,13 @@ public final class Downloader {
         long total = resp.headers().firstValue("content-length")
                 .map(Long::parseLong).orElse(-1L);
         long cur = 0;
+        checkCancelled();
         try (InputStream in = resp.body();
              var out = Files.newOutputStream(dest)) {
             byte[] buf = new byte[128 * 1024];
             int n;
             while ((n = in.read(buf)) > 0) {
+                if (isCancelled()) throw new IOException("下载已取消");
                 out.write(buf, 0, n);
                 cur += n;
                 if (progress != null) progress.onProgress(cur, total);

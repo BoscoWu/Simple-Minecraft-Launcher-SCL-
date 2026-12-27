@@ -308,6 +308,48 @@ public final class Theme {
         .muted { -fx-text-fill: %TEXT_MUTED%; -fx-font-size: 12px; }
         .hint { -fx-text-fill: #b45309; -fx-font-size: 12px; }
 
+        /* ---------- 下载任务按钮 & 任务管理 ---------- */
+        .download-fab {
+            -fx-background-color: %PRIMARY%;
+            -fx-background-radius: 999;
+            -fx-min-width: 48; -fx-min-height: 48;
+            -fx-max-width: 48; -fx-max-height: 48;
+            -fx-padding: 0;
+            -fx-cursor: hand;
+            -fx-effect: dropshadow(gaussian, rgba(20,40,80,0.30), 18, 0, 0, 6);
+        }
+        .download-fab:hover { -fx-background-color: %PRIMARY_HOVER%; }
+        .download-fab:pressed { -fx-effect: dropshadow(gaussian, rgba(20,40,80,0.22), 10, 0, 0, 3); }
+        .fab-badge {
+            -fx-background-color: %DANGER%;
+            -fx-background-radius: 999;
+            -fx-text-fill: white;
+            -fx-font-size: 10px;
+            -fx-font-weight: bold;
+            -fx-min-width: 18; -fx-min-height: 18;
+            -fx-alignment: center;
+            -fx-padding: 0 4 0 4;
+        }
+        .task-card {
+            -fx-background-color: white;
+            -fx-background-radius: 10;
+            -fx-border-color: %BORDER_LIGHT%;
+            -fx-border-radius: 10;
+            -fx-padding: 12 14 12 14;
+        }
+        .task-name { -fx-font-size: 13.5px; -fx-font-weight: bold; -fx-text-fill: %TEXT%; }
+        .task-detail { -fx-font-size: 12px; -fx-text-fill: %TEXT_MUTED%; }
+        .task-stat-card {
+            -fx-background-color: white;
+            -fx-background-radius: 10;
+            -fx-border-color: %BORDER_LIGHT%;
+            -fx-border-radius: 10;
+            -fx-padding: 14 16 14 16;
+        }
+        .task-stat-label { -fx-font-size: 12px; -fx-text-fill: %TEXT_MUTED%; }
+        .task-stat-value { -fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: %PRIMARY%; }
+        .task-big-value { -fx-font-size: 24px; -fx-font-weight: bold; -fx-text-fill: %PRIMARY%; }
+
         /* loading overlay */
         .overlay-bg { -fx-background-color: rgba(255,255,255,0.92); }
         """;

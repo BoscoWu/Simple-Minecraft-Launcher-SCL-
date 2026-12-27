@@ -1,5 +1,6 @@
 package com.simplemc.launcher.ui.page;
 
+import com.simplemc.launcher.core.DownloadTaskManager;
 import com.simplemc.launcher.core.JavaManager;
 import com.simplemc.launcher.core.UpdateManager;
 import com.simplemc.launcher.ui.MainWindow;
@@ -923,28 +924,49 @@ public final class SettingsPage {
         });
     }
 
-    private void installJava(Integer major) {        if (major == null) return;
+    private void installJava(Integer major) {
+        if (major == null) return;
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
                 "将下载安装 Java " + major + "（约 180MB），是否继续？",
                 ButtonType.YES, ButtonType.NO);
         confirm.initOwner(window.stage());
         confirm.showAndWait().ifPresent(bt -> {
             if (bt != ButtonType.YES) return;
+            final DownloadTaskManager.Task task =
+                    DownloadTaskManager.start("下载 Java " + major);
             CompletableFuture.runAsync(() -> {
+                java.util.function.BooleanSupplier prevToken =
+                        Downloader.setCancelToken(task::isCancelled);
                 try {
-                    JavaManager.install(major, s -> Platform.runLater(() ->
-                            window.setProgress(s, 0.5, "")));
+                    DownloadTaskManager.stage(task, "正在下载 Java " + major + "...");
+                    JavaManager.install(major, s -> {
+                        DownloadTaskManager.stage(task, s);
+                        Platform.runLater(() -> window.setProgress(s, 0.5, ""));
+                    }, (cur, total) -> {
+                        DownloadTaskManager.progress(task, cur, total);
+                        double f = total > 0 ? 0.15 + 0.75 * cur / total : 0.5;
+                        Platform.runLater(() -> window.setProgress(
+                                "下载 Java " + major, f, String.format("%.0f%%", f * 100)));
+                    });
+                    DownloadTaskManager.done(task);
                     Platform.runLater(() -> {
                         window.setProgress("Java 安装完成", 1.0, "100%");
                         alert(Alert.AlertType.INFORMATION, "Java " + major + " 安装完成");
                         detectJava();
                     });
                 } catch (Exception e) {
+                    DownloadTaskManager.fail(task, e.getMessage());
                     Log.error("Java 安装失败", e);
                     Platform.runLater(() -> {
-                        window.setProgress("安装失败", 0, "0%");
-                        alert(Alert.AlertType.ERROR, "Java 安装失败:\n" + e.getMessage());
+                        if (task.isCancelled()) {
+                            window.setProgress("Java 下载已取消", 0, "0%");
+                        } else {
+                            window.setProgress("安装失败", 0, "0%");
+                            alert(Alert.AlertType.ERROR, "Java 安装失败:\n" + e.getMessage());
+                        }
                     });
+                } finally {
+                    Downloader.setCancelToken(prevToken);
                 }
             });
         });
@@ -978,15 +1000,25 @@ public final class SettingsPage {
     }
 
     private void downloadUpdate(UpdateManager.CheckResult r) {
+        final DownloadTaskManager.Task task = DownloadTaskManager.start(
+                "下载启动器更新 " + r.latestVersion());
         CompletableFuture.runAsync(() -> {
+            java.util.function.BooleanSupplier prevToken =
+                    Downloader.setCancelToken(task::isCancelled);
             try {
+                DownloadTaskManager.stage(task, "下载启动器更新...");
                 java.nio.file.Path file = UpdateManager.download(r,
-                        s -> Platform.runLater(() -> window.setProgress(s, 0.3, "")),
+                        s -> {
+                            DownloadTaskManager.stage(task, s);
+                            Platform.runLater(() -> window.setProgress(s, 0.3, ""));
+                        },
                         (cur, total) -> {
+                            DownloadTaskManager.progress(task, cur, total);
                             double f = total > 0 ? 0.3 + 0.7 * cur / total : 0.5;
                             Platform.runLater(() -> window.setProgress(
                                     "下载更新", f, String.format("%.0f%%", f * 100)));
                         });
+                DownloadTaskManager.done(task);
 
                 Platform.runLater(() -> {
                     Alert a = new Alert(Alert.AlertType.CONFIRMATION);
@@ -1009,9 +1041,18 @@ public final class SettingsPage {
                     });
                 });
             } catch (Exception e) {
+                DownloadTaskManager.fail(task, e.getMessage());
                 Log.error("下载更新失败", e);
-                Platform.runLater(() -> alert(Alert.AlertType.ERROR,
-                        "下载更新失败:\n" + e.getMessage()));
+                Platform.runLater(() -> {
+                    if (task.isCancelled()) {
+                        window.setProgress("更新下载已取消", 0, "0%");
+                    } else {
+                        alert(Alert.AlertType.ERROR,
+                                "下载更新失败:\n" + e.getMessage());
+                    }
+                });
+            } finally {
+                Downloader.setCancelToken(prevToken);
             }
         });
     }

@@ -414,11 +414,90 @@ public final class ServerSettingsPage {
     private Node buildPluginMods() {
         VBox body = new VBox(14);
         body.setPadding(new Insets(0, 0, 12, 0));
+        String[] sv = serverTypeAndVersion();
+        String type = sv[0];
+        boolean pluginServer = isPluginServer(type);
+        boolean modServer = isModServer(type);
 
-        body.getChildren().add(sectionTitle("插件 / 模组"));
-        body.getChildren().add(buildFileList("插件（plugins）", dir.resolve("plugins")));
-        body.getChildren().add(buildFileList("模组（mods）", dir.resolve("mods")));
+        HBox head = new HBox(8);
+        head.setAlignment(Pos.CENTER_LEFT);
+        head.getChildren().add(sectionTitle("插件 / 模组"));
+        Region sp = new Region();
+        HBox.setHgrow(sp, Priority.ALWAYS);
+        head.getChildren().add(sp);
+        if (pluginServer) {
+            Button dl = new Button("下载插件");
+            dl.getStyleClass().add("btn-primary");
+            dl.setStyle("-fx-padding: 5 16 5 16; -fx-font-size: 12px;");
+            dl.setOnAction(e -> openDownloadBrowser(true));
+            head.getChildren().add(dl);
+        }
+        if (modServer) {
+            Button dl = new Button("下载模组");
+            dl.getStyleClass().add("btn-primary");
+            dl.setStyle("-fx-padding: 5 16 5 16; -fx-font-size: 12px;");
+            dl.setOnAction(e -> openDownloadBrowser(false));
+            head.getChildren().add(dl);
+        }
+        String model = pluginServer ? "插件" : (modServer ? "模组" : "");
+        Label hint = new Label(model.isEmpty()
+                ? "服务端类型：" + (type.isBlank() ? "未知" : type)
+                        + " · 原版服务端不支持插件或模组"
+                : "服务端类型：" + type + " · 支持从 Modrinth 下载"
+                        + model + "到 " + (pluginServer ? "plugins" : "mods") + " 目录");
+        hint.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        hint.setWrapText(true);
+
+        body.getChildren().addAll(head, hint,
+                buildFileList("插件（plugins）", dir.resolve("plugins")),
+                buildFileList("模组（mods）", dir.resolve("mods")));
         return scroll(body);
+    }
+
+    /** 读 server_info.json 里的服务端类型和 MC 版本，缺失时从目录名推断 */
+    private String[] serverTypeAndVersion() {
+        String type = "", ver = "";
+        Path info = dir.resolve("server_info.json");
+        if (Files.isRegularFile(info)) {
+            try {
+                var node = com.simplemc.launcher.util.Http.MAPPER.readTree(
+                        Files.readString(info, StandardCharsets.UTF_8));
+                type = node.path("type").asText("");
+                ver = node.path("mc_version").asText("");
+            } catch (Exception e) {
+                Log.warn("读取 server_info.json 失败: " + e.getMessage());
+            }
+        }
+        if (type.isBlank()) {
+            int dash = serverId.indexOf('-');
+            if (dash > 0) {
+                type = serverId.substring(0, dash);
+                if (ver.isBlank()) ver = serverId.substring(dash + 1);
+            }
+        }
+        return new String[]{type, ver};
+    }
+
+    private static boolean isPluginServer(String type) {
+        String t = type == null ? "" : type.toLowerCase();
+        return t.equals("paper") || t.equals("purpur") || t.equals("spigot")
+                || t.equals("leaves") || t.equals("folia") || t.equals("velocity")
+                || t.equals("bungeecord");
+    }
+
+    private static boolean isModServer(String type) {
+        String t = type == null ? "" : type.toLowerCase();
+        return t.equals("fabric") || t.equals("quilt");
+    }
+
+    /** 在右侧内容区打开 Modrinth 浏览器（下载插件或模组到服务器目录） */
+    private void openDownloadBrowser(boolean pluginMode) {
+        String[] sv = serverTypeAndVersion();
+        String loader = ServerContentBrowser.loaderFor(sv[0]);
+        ServerContentBrowser browser = new ServerContentBrowser(
+                window, config, serverId, dir, sv[0], sv[1], pluginMode, loader,
+                () -> switchTo("插件 · 模组"));
+        content.setCenter(browser.root());
     }
 
     private Node buildFileList(String title, Path folder) {

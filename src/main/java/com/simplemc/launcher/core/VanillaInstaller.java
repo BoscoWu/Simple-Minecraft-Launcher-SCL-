@@ -426,16 +426,22 @@ public final class VanillaInstaller {
         ExecutorService pool = Executors.newFixedThreadPool(parallel);
         List<Future<?>> futures = new ArrayList<>();
         final long total = grandTotal;
+        final java.util.function.BooleanSupplier token = Downloader.cancelToken();
         try {
             for (DownloadTask t : tasks) {
                 futures.add(pool.submit(() -> {
+                    java.util.function.BooleanSupplier prevToken = Downloader.cancelToken();
+                    if (token != null) Downloader.setCancelToken(token);
+                    try {
                     // 所有网络错误都重试（TLS 握手失败 / 超时 / 429 限流 等），最多 4 次
                     boolean ok = false;
                     for (int attempt = 0; attempt < 4 && !ok; attempt++) {
+                        if (Downloader.isCancelled()) throw new IllegalStateException("下载已取消");
                         try {
                             Downloader.download(t.urls(), t.dest(), null, t.sha1());
                             ok = true;
                         } catch (Exception e) {
+                            if (Downloader.isCancelled()) throw new IllegalStateException("下载已取消");
                             String msg = Downloader.describe(e);
                             boolean retryable = msg.contains("429")
                                     || msg.contains("handshake")
@@ -465,6 +471,9 @@ public final class VanillaInstaller {
                         progress.onProgress(
                                 total == tasks.size() ? d : doneBytes.get(),
                                 total);
+                    }
+                    } finally {
+                        Downloader.setCancelToken(prevToken);
                     }
                 }));
             }

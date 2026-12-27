@@ -1,6 +1,7 @@
 package com.simplemc.launcher.ui.page;
 
 import com.simplemc.launcher.core.AccountManager;
+import com.simplemc.launcher.core.DownloadTaskManager;
 import com.simplemc.launcher.core.GameLauncher;
 import com.simplemc.launcher.core.InstanceManager;
 import com.simplemc.launcher.core.JavaManager;
@@ -2082,18 +2083,31 @@ public final class HomePage {
      * 下载安装指定 Java 版本，并尽量加入 PATH。
      */
     private void downloadJava(int major) {
+        final DownloadTaskManager.Task task =
+                DownloadTaskManager.start("下载 Java " + major);
         CompletableFuture.runAsync(() -> {
+            java.util.function.BooleanSupplier prevToken =
+                    com.simplemc.launcher.util.Downloader.setCancelToken(task::isCancelled);
             try {
+                DownloadTaskManager.stage(task, "正在下载 Java " + major + "...");
                 Platform.runLater(() -> window.setProgress(
                         "正在下载 Java " + major + "...", 0.2, ""));
 
-                var javaBin = JavaManager.install(major, s -> Platform.runLater(() ->
-                        window.setProgress(s, 0.5, "")));
+                var javaBin = JavaManager.install(major, s -> {
+                    DownloadTaskManager.stage(task, s);
+                    Platform.runLater(() -> window.setProgress(s, 0.5, ""));
+                }, (cur, total) -> {
+                    DownloadTaskManager.progress(task, cur, total);
+                    double f = total > 0 ? 0.2 + 0.7 * cur / total : 0.5;
+                    Platform.runLater(() -> window.setProgress(
+                            "下载 Java " + major, f, String.format("%.0f%%", f * 100)));
+                });
 
                 // 加入 PATH（用户级，永久生效）
                 boolean pathOk = JavaManager.addToUserPath(javaBin.getParent());
 
                 com.simplemc.launcher.util.Log.info("Java " + major + " 已安装: " + javaBin);
+                DownloadTaskManager.done(task);
 
                 Platform.runLater(() -> {
                     window.setProgress("Java " + major + " 安装完成", 1.0, "100%");
@@ -2105,13 +2119,21 @@ public final class HomePage {
                     refreshVersionLabel();
                 });
             } catch (Exception e) {
+                DownloadTaskManager.fail(task, e.getMessage());
                 com.simplemc.launcher.util.Log.error("Java 安装失败", e);
                 Platform.runLater(() -> {
-                    window.setProgress("安装失败", 0, "0%");
-                    showError("Java 安装失败", e.getMessage()
-                            + "\n\n可到「设置 → Java」重试，或手动下载:"
-                            + "\nhttps://adoptium.net/");
+                    if (task.isCancelled()) {
+                        window.setProgress("Java 下载已取消", 0, "0%");
+                        showInfo("已取消下载 Java " + major);
+                    } else {
+                        window.setProgress("安装失败", 0, "0%");
+                        showError("Java 安装失败", e.getMessage()
+                                + "\n\n可到「设置 → Java」重试，或手动下载:"
+                                + "\nhttps://adoptium.net/");
+                    }
                 });
+            } finally {
+                com.simplemc.launcher.util.Downloader.setCancelToken(prevToken);
             }
         });
     }

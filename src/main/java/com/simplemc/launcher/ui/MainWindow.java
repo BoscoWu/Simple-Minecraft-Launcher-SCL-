@@ -47,6 +47,12 @@ public final class MainWindow {
     private javafx.animation.Timeline overlayAnim;
     private javafx.scene.control.ButtonBase pressedButton;
     private int pressSeq;
+    // ---- 下载任务悬浮按钮 ----
+    private javafx.scene.Node downloadFab;
+    private Label fabBadge;
+    private DownloadTaskPanel taskPanel;
+    private javafx.scene.Node taskPanelOverlay;
+    private javafx.animation.Timeline taskTick;
     /** 主题刷新后的回调（由 LauncherApp 注册，用来重建各页面） */
     private Runnable onThemeChanged;
     /** 场景与外壳，主题实时切换时需要重新设置样式 */
@@ -67,7 +73,7 @@ public final class MainWindow {
 
         shell = new BorderPane();
         shell.setTop(buildTitleBar());
-        shell.setCenter(contentHost);
+        shell.setCenter(buildCenterWithDownloadFab());
         shell.setBottom(buildProgressBar());
         root.setCenter(shell);
 
@@ -143,6 +149,7 @@ public final class MainWindow {
         }
 
         Log.info("主窗口已显示");
+        startTaskTicker();
 
         // 下面两件事都要起 PowerShell 去改窗口的 Win32 属性，
         // 每次最多等 20 秒。绝对不能放在 UI 线程上 —— 否则窗口刚出来
@@ -574,7 +581,7 @@ public final class MainWindow {
      * 在启动器内容区上方显示一个覆盖层（铺满整个内容区域，不弹独立窗口）。
      * 同时会隐藏左侧导航按钮的点击效果，避免误切换。
      */
-    public void showOverlay(javafx.scene.Node overlay) {
+    public javafx.scene.Node showOverlay(javafx.scene.Node overlay) {
         closeOverlay();
         // 包一层透明底，保证覆盖层铺满且能捕获点击
         StackPane wrapper = new StackPane(overlay);
@@ -586,6 +593,7 @@ public final class MainWindow {
         wrapper.toFront();
         // 覆盖层淡入 + 轻微上移
         overlayAnim = UiAnimations.fadeSlideIn(wrapper, 12, 180);
+        return wrapper;
     }
 
     /** 关闭当前覆盖层（淡出后再移除） */
@@ -593,6 +601,11 @@ public final class MainWindow {
         javafx.scene.Node old = overlayNode;
         overlayNode = null;
         if (old == null) return;
+        if (old == taskPanelOverlay) {
+            taskPanelOverlay = null;
+            taskPanel = null;
+            refreshDownloadFab();
+        }
         if (overlayAnim != null) {
             overlayAnim.stop();
             overlayAnim = null;
@@ -601,6 +614,88 @@ public final class MainWindow {
         old.setMouseTransparent(true);
         overlayAnim = UiAnimations.fadeOut(old, 120,
                 () -> contentHost.getChildren().remove(old));
+    }
+
+    // ---------------- 下载任务悬浮按钮 ----------------
+
+    /** 内容区 + 右下角圆形下载按钮（按钮始终浮在页面和覆盖层之上） */
+    private StackPane buildCenterWithDownloadFab() {
+        StackPane stack = new StackPane(contentHost);
+
+        Button fab = new Button();
+        fab.getStyleClass().add("download-fab");
+        fab.setGraphic(UiIcons.icon("download", 22, "#ffffff"));
+        fab.setTooltip(new javafx.scene.control.Tooltip("下载任务"));
+        fab.setFocusTraversable(false);
+        fab.setOnAction(e -> toggleTaskPanel());
+
+        fabBadge = new Label();
+        fabBadge.getStyleClass().add("fab-badge");
+        fabBadge.setMouseTransparent(true);
+        fabBadge.setVisible(false);
+        fabBadge.setManaged(false);
+
+        StackPane wrap = new StackPane(fab, fabBadge);
+        StackPane.setAlignment(fabBadge, Pos.TOP_RIGHT);
+        StackPane.setMargin(fabBadge, new Insets(1, 1, 0, 0));
+        wrap.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        wrap.setPickOnBounds(false);
+        StackPane.setAlignment(wrap, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(wrap, new Insets(0, 18, 18, 0));
+        wrap.setVisible(false);
+        wrap.setManaged(false);
+        downloadFab = wrap;
+
+        stack.getChildren().add(wrap);
+        return stack;
+    }
+
+    /** 根据任务列表显示/隐藏圆形下载按钮及运行中数量角标 */
+    private void refreshDownloadFab() {
+        if (downloadFab == null) return;
+        int total = com.simplemc.launcher.core.DownloadTaskManager.size();
+        int running = com.simplemc.launcher.core.DownloadTaskManager.runningCount();
+        boolean show = total > 0 && taskPanel == null;
+        downloadFab.setVisible(show);
+        downloadFab.setManaged(show);
+        if (fabBadge != null) {
+            boolean b = running > 0;
+            fabBadge.setText(String.valueOf(running));
+            fabBadge.setVisible(b);
+            fabBadge.setManaged(b);
+        }
+    }
+
+    private void toggleTaskPanel() {
+        if (taskPanel != null) {
+            closeOverlay();
+        } else {
+            openTaskPanel();
+        }
+    }
+
+    private void openTaskPanel() {
+        taskPanel = new DownloadTaskPanel(this, this::closeOverlay);
+        taskPanel.refresh();
+        taskPanelOverlay = showOverlay(taskPanel.root());
+        refreshDownloadFab();
+    }
+
+    /** 定时刷新下载按钮和（打开着的）任务管理面板 */
+    private void startTaskTicker() {
+        if (taskTick != null) return;
+        taskTick = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
+                javafx.util.Duration.millis(250), e -> {
+                    refreshDownloadFab();
+                    if (taskPanel != null) {
+                        try {
+                            taskPanel.refresh();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }));
+        taskTick.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        taskTick.play();
     }
 
     // ---------------- 按钮点击反馈 ----------------

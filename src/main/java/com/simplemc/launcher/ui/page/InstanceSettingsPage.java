@@ -53,6 +53,7 @@ public final class InstanceSettingsPage {
     private final VBox nav = new VBox(2);
     private final BorderPane content = new BorderPane();
     private final Map<String, Button> navButtons = new LinkedHashMap<>();
+    private final Map<String, String> navIconIds = new LinkedHashMap<>();
     private String current = "概览";
 
     public InstanceSettingsPage(MainWindow window, Config config,
@@ -120,16 +121,16 @@ public final class InstanceSettingsPage {
         box.setMaxWidth(140);
 
         groupTitle(box, "游戏本体");
-        addNav(box, "概览", "▦");
-        addNav(box, "设置", "⚙");
+        addNav(box, "概览", "overview");
+        addNav(box, "设置", "settings");
 
         groupTitle(box, "游戏资源");
-        addNav(box, "存档", "🌍");
-        addNav(box, "截图", "🖼");
-        addNav(box, "模组", "🔧");
-        addNav(box, "资源包", "🎨");
-        addNav(box, "光影包", "✨");
-        addNav(box, "服务器", "🖥");
+        addNav(box, "存档", "saves");
+        addNav(box, "截图", "image");
+        addNav(box, "模组", "mods");
+        addNav(box, "资源包", "resourcepacks");
+        addNav(box, "光影包", "shaderpacks");
+        addNav(box, "服务器", "servers");
 
         return box;
     }
@@ -141,18 +142,27 @@ public final class InstanceSettingsPage {
         box.getChildren().add(l);
     }
 
-    private void addNav(VBox box, String name, String icon) {
-        Button b = new Button(icon + "   " + name);
+    private void addNav(VBox box, String name, String iconId) {
+        Button b = new Button(name);
+        b.setGraphic(com.simplemc.launcher.ui.UiIcons.icon(iconId, 15, Theme.TEXT_MUTED));
+        b.setGraphicTextGap(8);
+        b.setContentDisplay(javafx.scene.control.ContentDisplay.LEFT);
         b.setMaxWidth(Double.MAX_VALUE);
         b.setAlignment(Pos.CENTER_LEFT);
         b.setOnAction(e -> switchTo(name));
         box.getChildren().add(b);
         navButtons.put(name, b);
+        navIconIds.put(name, iconId);
     }
 
     private void switchTo(String name) {
         current = name;
-        navButtons.forEach((k, b) -> b.setStyle(k.equals(name) ? navActive() : navNormal()));
+        navButtons.forEach((k, b) -> {
+            boolean active = k.equals(name);
+            b.setStyle(active ? navActive() : navNormal());
+            b.setGraphic(com.simplemc.launcher.ui.UiIcons.icon(
+                    navIconIds.get(k), 15, active ? Theme.PRIMARY : Theme.TEXT_MUTED));
+        });
         Node body = switch (name) {
             case "设置" -> buildSettings();
             case "存档" -> buildResource("存档", "saves", "存档", true);
@@ -467,14 +477,15 @@ public final class InstanceSettingsPage {
 
     // ---------------- 图标 ----------------
 
-    private static String defaultEmoji(String kind) {
+    /** 列表项默认图标（矢量，不用 emoji，macOS 上也能正常显示） */
+    private static String defaultIcon(String kind) {
         return switch (kind == null ? "" : kind) {
-            case "saves" -> "🌍";
-            case "screenshots" -> "🖼";
-            case "mods" -> "🔧";
-            case "resourcepacks" -> "🎨";
-            case "shaderpacks" -> "✨";
-            default -> "📦";
+            case "saves" -> "saves";
+            case "screenshots" -> "image";
+            case "mods" -> "mods";
+            case "resourcepacks" -> "resourcepacks";
+            case "shaderpacks" -> "shaderpacks";
+            default -> "box";
         };
     }
 
@@ -483,9 +494,8 @@ public final class InstanceSettingsPage {
         holder.setMinSize(40, 40);
         holder.setPrefSize(40, 40);
         holder.setMaxSize(40, 40);
-        Label emoji = new Label(defaultEmoji(kind));
-        emoji.setStyle("-fx-font-size: 22px;");
-        holder.getChildren().add(emoji);
+        holder.getChildren().add(com.simplemc.launcher.ui.UiIcons.icon(
+                defaultIcon(kind), 22, Theme.TEXT_MUTED));
 
         // 异步加载：本地图标优先，没有就从 Modrinth 找对应项目图标
         java.util.concurrent.CompletableFuture.runAsync(() -> {
@@ -562,33 +572,29 @@ public final class InstanceSettingsPage {
         if (!MODRINTH_ICON_CACHE.containsKey(cacheKey)) {
             String found = null;
             try {
-                var hits = com.simplemc.launcher.core.Modrinth.search(cat, query, null, null, 8);
                 String nq = normName(query);
                 int best = 0;
-                for (var h : hits) {
-                    if (h.iconUrl() == null || h.iconUrl().isBlank()) continue;
-                    int score = 0;
-                    String nt = normName(h.title());
-                    String ns = normName(h.slug());
-                    if (!nq.isEmpty()) {
-                        if (nt.equals(nq) || ns.equals(nq)) score = 100;
-                        else if (nt.contains(nq) || nq.contains(nt)
-                                || ns.contains(nq) || nq.contains(ns)) score = 60;
-                        else if (nt.startsWith(nq) || nq.startsWith(nt)) score = 40;
+                // 先用完整名字搜，不够像再缩短关键词试一次
+                for (String q : queryVariants(query)) {
+                    var hits = com.simplemc.launcher.core.Modrinth.search(cat, q, null, null, 8);
+                    for (var h : hits) {
+                        if (h.iconUrl() == null || h.iconUrl().isBlank()) continue;
+                        int score = iconScore(nq, q, h.title(), h.slug());
+                        if (score > best) {
+                            best = score;
+                            found = h.iconUrl();
+                        }
                     }
-                    if (score > best) {
-                        best = score;
-                        found = h.iconUrl();
-                    }
+                    if (best >= 40) break;
                 }
             } catch (Exception e) {
                 Log.warn("Modrinth 搜索失败(" + query + "): " + e.getMessage());
             }
-            // 负缓存也算缓存（记录找不到）
-            MODRINTH_ICON_CACHE.put(cacheKey, found);
+            // ConcurrentHashMap 不允许 null 值；空串代表「找不到」（负缓存）
+            MODRINTH_ICON_CACHE.put(cacheKey, found == null ? "" : found);
         }
         String url = MODRINTH_ICON_CACHE.get(cacheKey);
-        return url == null ? null
+        return url == null || url.isEmpty() ? null
                 : com.simplemc.launcher.util.IconLoader.loadUrl(url, 96);
     }
 
@@ -600,8 +606,40 @@ public final class InstanceSettingsPage {
             if (display != null && !display.isBlank()) return display;
         }
         name = name.replaceAll("(?i)\\.(jar|zip|mcpack|mrpack)$", "");
-        name = name.replaceAll("(?i)[-_]\\d+(\\.\\d+)*.*$", "");
-        return name.trim();
+        name = name.replaceAll("\\s*\\([^)]*\\)\\s*$", "");
+        // 版本后缀：-1.2.3 / _v4.7 / -r5.5 / -mc1.21.1 / -8.7b / _v4.7+mc1.21 ...
+        name = name.replaceAll("(?i)[-_ .]+(?:v|r|mc)?\\d+(?:\\.\\d+)*.*$", "");
+        // 驼峰拆词（ComplementaryShaders → Complementary Shaders），Modrinth 搜索需要词间有空格
+        name = name.replaceAll("([a-z0-9])([A-Z])", "$1 $2");
+        name = name.replaceAll("([A-Z]+)([A-Z][a-z])", "$1 $2");
+        return name.trim().replaceAll("\\s+", " ");
+    }
+
+    /** 搜索词变体：完整名字不行时，用前两个词再搜一次 */
+    private static String[] queryVariants(String query) {
+        String trimmed = query.trim();
+        String[] parts = trimmed.split("\\s+");
+        if (parts.length > 2) {
+            return new String[]{trimmed, parts[0] + " " + parts[1]};
+        }
+        return new String[]{trimmed};
+    }
+
+    /** 图标匹配打分（标题 / slug / 词重合） */
+    private static int iconScore(String nq, String query, String title, String slug) {
+        if (nq == null || nq.isEmpty()) return 0;
+        String nt = normName(title);
+        String ns = normName(slug);
+        if (nt.equals(nq) || ns.equals(nq)) return 100;
+        if (nt.contains(nq) || nq.contains(nt) || ns.contains(nq) || nq.contains(ns)) return 60;
+        if (nt.startsWith(nq) || nq.startsWith(nt) || ns.startsWith(nq) || nq.startsWith(ns)) return 40;
+        // 按词重合兜底（"Sildurs Vibrant Shaders" → "Sildur's Vibrant Shaders"）
+        String[] words = (query == null ? "" : query.toLowerCase()).split("[^a-z0-9]+");
+        int hit = 0;
+        for (String w : words) {
+            if (w.length() >= 3 && (nt.contains(w) || ns.contains(w))) hit++;
+        }
+        return hit > 0 ? 10 + hit * 8 : 0;
     }
 
     /** 读模组 jar 里的展示名（fabric / quilt / forge / neoforge） */
@@ -643,7 +681,7 @@ public final class InstanceSettingsPage {
 
     private static javafx.scene.image.Image imageOfBytes(byte[] data) {
         return com.simplemc.launcher.util.IconLoader.decode(
-                "bytes:" + java.util.Arrays.hashCode(data), data, 96);
+                "bytes:" + data.length + ":" + java.util.Arrays.hashCode(data), data, 96);
     }
 
     /** 资源包图标：文件夹找 pack.png，压缩包读 pack.png */
@@ -657,15 +695,19 @@ public final class InstanceSettingsPage {
         return bytes == null ? null : imageOfBytes(bytes);
     }
 
-    /** 光影包图标：pack.png，没有就找压缩包里第一张图片 */
+    /** 光影包图标：pack.png / icon / 根目录图片 / 压缩包里的预览图 */
     private static javafx.scene.image.Image shaderIcon(Path p) {
         if (Files.isDirectory(p)) {
-            javafx.scene.image.Image img = imageOf(p.resolve("pack.png"));
-            if (img != null) return img;
+            for (String n : new String[]{"pack.png", "icon.png", "preview.png", "logo.png"}) {
+                javafx.scene.image.Image img = imageOf(p.resolve(n));
+                if (img != null) return img;
+            }
             try (var s = Files.list(p)) {
                 for (Path q : s.toList()) {
-                    if (q.getFileName().toString().toLowerCase().endsWith(".png")) {
-                        return imageOf(q);
+                    if (Files.isRegularFile(q) && q.getFileName().toString().toLowerCase()
+                            .matches(".*\\.(png|jpg|jpeg)$")) {
+                        javafx.scene.image.Image img = imageOf(q);
+                        if (img != null) return img;
                     }
                 }
             } catch (Exception ignored) {
@@ -673,7 +715,20 @@ public final class InstanceSettingsPage {
             return null;
         }
         byte[] bytes = zipEntry(p, "pack.png");
-        if (bytes == null) bytes = firstZipPng(p);
+        if (bytes == null) bytes = zipEntry(p, "icon.png");
+        if (bytes == null) {
+            // 根目录下的图片（不能随便拿 shaders/ 里的贴图）
+            bytes = firstZipMatching(p, n -> {
+                String l = n.toLowerCase();
+                return l.indexOf('/') < 0 && l.matches(".*\\.(png|jpg|jpeg)$");
+            });
+        }
+        if (bytes == null) {
+            bytes = firstZipMatching(p, n -> {
+                String l = n.toLowerCase();
+                return l.matches(".*(?:^|/)(?:icon|logo|preview|cover)\\.(png|jpg|jpeg)$");
+            });
+        }
         return bytes == null ? null : imageOfBytes(bytes);
     }
 
@@ -874,32 +929,59 @@ public final class InstanceSettingsPage {
         iconBox.setMinSize(36, 36);
         iconBox.setPrefSize(36, 36);
         iconBox.setMaxSize(36, 36);
-        javafx.scene.image.Image iconImg = null;
+        // 先用矢量地球占位（emoji 在 macOS 上可能渲染不出来）
+        iconBox.getChildren().add(com.simplemc.launcher.ui.UiIcons.icon(
+                "globe", 20, Theme.TEXT_MUTED));
         try {
-            // servers.dat 里的 icon 通常是裸 base64（PNG 数据），
-            // 也兼容带 data:image/png;base64, 前缀的写法
-            String b64 = s.icon == null ? "" : s.icon.trim();
-            int comma = b64.indexOf(',');
-            if (comma >= 0) b64 = b64.substring(comma + 1);
-            b64 = b64.replaceAll("\\s", "");
-            if (!b64.isEmpty()) {
-                byte[] png = java.util.Base64.getDecoder().decode(b64);
-                iconImg = com.simplemc.launcher.util.IconLoader.decode(
-                        "server:" + s.ip, png, 72);
+            String raw = s.icon == null ? "" : s.icon.trim();
+            if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                // 少数格式把图标存成 URL：异步加载
+                final String url = raw;
+                java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    javafx.scene.image.Image img =
+                            com.simplemc.launcher.util.IconLoader.loadUrl(url, 96);
+                    if (img != null && img.getWidth() > 0) {
+                        javafx.application.Platform.runLater(() -> {
+                            javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(img);
+                            iv.setFitWidth(32);
+                            iv.setFitHeight(32);
+                            iv.setPreserveRatio(true);
+                            iv.setSmooth(true);
+                            iconBox.getChildren().setAll(iv);
+                        });
+                    }
+                });
+            } else {
+                // servers.dat 里的 icon 通常是裸 base64（PNG 数据），
+                // 也兼容带 data:image/png;base64, 前缀的写法
+                String b64 = raw;
+                int comma = b64.indexOf(',');
+                if (comma >= 0) b64 = b64.substring(comma + 1);
+                b64 = b64.replaceAll("\\s", "");
+                if (!b64.isEmpty()) {
+                    byte[] png;
+                    try {
+                        png = java.util.Base64.getDecoder().decode(b64);
+                    } catch (IllegalArgumentException ex) {
+                        png = java.util.Base64.getUrlDecoder().decode(b64);
+                    }
+                    javafx.scene.image.Image iconImg =
+                            com.simplemc.launcher.util.IconLoader.decode(
+                                    "server:" + s.ip + ":"
+                                            + Integer.toHexString(java.util.Arrays.hashCode(png)),
+                                    png, 72);
+                    if (iconImg != null && iconImg.getWidth() > 0) {
+                        javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(iconImg);
+                        iv.setFitWidth(32);
+                        iv.setFitHeight(32);
+                        iv.setPreserveRatio(true);
+                        iv.setSmooth(true);
+                        iconBox.getChildren().setAll(iv);
+                    }
+                }
             }
-        } catch (Exception ignored) {
-        }
-        if (iconImg != null && iconImg.getWidth() > 0) {
-            javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(iconImg);
-            iv.setFitWidth(32);
-            iv.setFitHeight(32);
-            iv.setPreserveRatio(true);
-            iv.setSmooth(true);
-            iconBox.getChildren().add(iv);
-        } else {
-            Label emoji = new Label("🌐");
-            emoji.setStyle("-fx-font-size: 20px;");
-            iconBox.getChildren().add(emoji);
+        } catch (Exception e) {
+            Log.warn("服务器图标解析失败 " + s.name + ": " + e.getMessage());
         }
 
         VBox texts = new VBox(1);

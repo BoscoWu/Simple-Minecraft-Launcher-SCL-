@@ -90,6 +90,11 @@ public final class ServerManager {
      */
     public String install(ServerType type, String mcVersion, String maxMem, String minMem,
                           Consumer<String> stage) throws Exception {
+        return install(type, mcVersion, maxMem, minMem, stage, null);
+    }
+
+    public String install(ServerType type, String mcVersion, String maxMem, String minMem,
+                          Consumer<String> stage, Downloader.Progress progress) throws Exception {
         stage.accept("准备安装 " + type.id + " 服务端 " + mcVersion + " ...");
 
         String id = type.id + "-" + mcVersion;
@@ -105,7 +110,7 @@ public final class ServerManager {
         MslApi.DownloadInfo dl = MslApi.download(type.id, mcVersion);
         Log.info("MSL 服务端下载地址: " + dl.url());
         stage.accept("正在从 MSL 镜像下载 " + type.id + " " + mcVersion + " ...");
-        Downloader.download(List.of(dl.url()), jarPath, null, null);
+        Downloader.download(List.of(dl.url()), jarPath, progress, null);
         if (dl.sha256() != null && !dl.sha256().isBlank()) {
             String got = sha256(jarPath);
             if (!got.equalsIgnoreCase(dl.sha256())) {

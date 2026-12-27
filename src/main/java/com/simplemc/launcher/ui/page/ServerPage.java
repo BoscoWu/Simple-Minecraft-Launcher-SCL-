@@ -1,5 +1,6 @@
 package com.simplemc.launcher.ui.page;
 
+import com.simplemc.launcher.core.DownloadTaskManager;
 import com.simplemc.launcher.core.JavaManager;
 import com.simplemc.launcher.core.ServerManager;
 import com.simplemc.launcher.ui.MainWindow;
@@ -276,25 +277,42 @@ public final class ServerPage {
         if (mem.isBlank()) mem = "2G";
 
         final String memFinal = mem;
+        final DownloadTaskManager.Task task = DownloadTaskManager.start(
+                "安装服务端 " + type + " " + version);
         CompletableFuture.runAsync(() -> {
+            java.util.function.BooleanSupplier prevToken =
+                    Downloader.setCancelToken(task::isCancelled);
             try {
                 String id = serverManager.install(
                         ServerManager.ServerType.of(type), version, memFinal, "1G",
-                        stage -> Platform.runLater(() -> {
-                            window.setProgress(stage, 0.5, "");
-                            appendConsole(stage);
-                        }));
+                        stage -> {
+                            DownloadTaskManager.stage(task, stage);
+                            Platform.runLater(() -> {
+                                window.setProgress(stage, 0.5, "");
+                                appendConsole(stage);
+                            });
+                        },
+                        (cur, total) -> DownloadTaskManager.progress(task, cur, total));
+                DownloadTaskManager.done(task);
                 Platform.runLater(() -> {
                     window.setProgress("服务器安装完成", 1.0, "100%");
                     refreshServerList();
                     alert(Alert.AlertType.INFORMATION, "服务端安装完成:\n" + id);
                 });
             } catch (Exception e) {
+                DownloadTaskManager.fail(task, e.getMessage());
                 Log.error("服务器安装失败", e);
                 Platform.runLater(() -> {
-                    window.setProgress("安装失败", 0, "0%");
-                    alert(Alert.AlertType.ERROR, "安装失败:\n" + e.getMessage());
+                    if (task.isCancelled()) {
+                        window.setProgress("服务器安装已取消", 0, "0%");
+                        alert(Alert.AlertType.INFORMATION, "服务端安装已取消");
+                    } else {
+                        window.setProgress("安装失败", 0, "0%");
+                        alert(Alert.AlertType.ERROR, "安装失败:\n" + e.getMessage());
+                    }
                 });
+            } finally {
+                Downloader.setCancelToken(prevToken);
             }
         });
     }

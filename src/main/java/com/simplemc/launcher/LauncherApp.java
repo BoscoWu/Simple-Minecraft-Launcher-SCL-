@@ -243,19 +243,29 @@ public class LauncherApp extends Application {
     private void downloadAndApplyUpdate(Stage stage,
                                         com.simplemc.launcher.core.UpdateManager.CheckResult r) {
         com.simplemc.launcher.util.Log.info("开始下载启动器更新: " + r.latestVersion());
+        final com.simplemc.launcher.core.DownloadTaskManager.Task task =
+                com.simplemc.launcher.core.DownloadTaskManager.start(
+                        "下载启动器更新 " + r.latestVersion());
         Platform.runLater(() -> window.setProgress(
                 "下载更新 " + r.latestVersion() + "（"
                         + com.simplemc.launcher.util.Downloader.humanSize(r.size()) + "）...",
                 0.1, ""));
         java.util.concurrent.CompletableFuture.runAsync(() -> {
+            java.util.function.BooleanSupplier prevToken =
+                    com.simplemc.launcher.util.Downloader.setCancelToken(task::isCancelled);
             try {
                 java.nio.file.Path file = com.simplemc.launcher.core.UpdateManager.download(r,
-                        s -> Platform.runLater(() -> window.setProgress(s, 0.1, "")),
+                        s -> {
+                            com.simplemc.launcher.core.DownloadTaskManager.stage(task, s);
+                            Platform.runLater(() -> window.setProgress(s, 0.1, ""));
+                        },
                         (cur, total) -> {
+                            com.simplemc.launcher.core.DownloadTaskManager.progress(task, cur, total);
                             double f = total > 0 ? 0.1 + 0.85 * cur / total : 0.5;
                             Platform.runLater(() -> window.setProgress("下载更新", f,
                                     String.format("%.0f%%", f * 100)));
                         });
+                com.simplemc.launcher.core.DownloadTaskManager.done(task);
                 Platform.runLater(() -> {
                     window.setProgress("正在应用更新...", 0.97, "");
                     try {
@@ -276,11 +286,18 @@ public class LauncherApp extends Application {
                     }
                 });
             } catch (Exception e) {
+                com.simplemc.launcher.core.DownloadTaskManager.fail(task, e.getMessage());
                 com.simplemc.launcher.util.Log.error("下载更新失败", e);
                 Platform.runLater(() -> {
-                    window.setProgress("更新失败", 0, "0%");
-                    showUpdateError(stage, "下载更新失败:\n" + e.getMessage());
+                    if (task.isCancelled()) {
+                        window.setProgress("更新下载已取消", 0, "0%");
+                    } else {
+                        window.setProgress("更新失败", 0, "0%");
+                        showUpdateError(stage, "下载更新失败:\n" + e.getMessage());
+                    }
                 });
+            } finally {
+                com.simplemc.launcher.util.Downloader.setCancelToken(prevToken);
             }
         });
     }

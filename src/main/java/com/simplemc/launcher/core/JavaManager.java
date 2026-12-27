@@ -417,6 +417,12 @@ public final class JavaManager {
      */
     public static Path install(int major, java.util.function.Consumer<String> onStage)
             throws Exception {
+        return install(major, onStage, null);
+    }
+
+    public static Path install(int major, java.util.function.Consumer<String> onStage,
+                               Downloader.Progress progress)
+            throws Exception {
         String os = isWindows() ? "windows" : (isMac() ? "mac" : "linux");
         String arch = isAarch64() ? "aarch64" : "x64";
 
@@ -435,11 +441,12 @@ public final class JavaManager {
             onStage.accept("从清华镜像下载 Java " + major + " ...");
             try {
                 // 镜像稳定，用多线程下载
-                Downloader.download(List.of(mirrorUrl), archive, null, null);
+                Downloader.download(List.of(mirrorUrl), archive, progress, null);
                 Path javaBin = extractAndVerify(archive, fileName, major, onStage);
                 Files.deleteIfExists(archive);
                 return javaBin;
             } catch (Exception e) {
+                if (Downloader.isCancelled()) throw new java.io.IOException("下载已取消");
                 Log.warn("清华镜像下载 Java " + major + " 失败，改用 Adoptium 官方: "
                         + e.getMessage());
                 try {
@@ -489,7 +496,7 @@ public final class JavaManager {
         // 但按 API 的 sha1 校验会失败）。强校验会把好文件判成坏的。
         // 改用「大小一致 + 解压后能找到 java 可执行文件」来验证。
         Downloader.singleThreaded(() -> {
-            Downloader.download(urls, archive, null, null);
+            Downloader.download(urls, archive, progress, null);
             return null;
         });
 

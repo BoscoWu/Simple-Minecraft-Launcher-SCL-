@@ -48,6 +48,7 @@ public final class Modrinth {
         DATAPACK("数据包", "datapack"),
         RESOURCEPACK("资源包", "resourcepack"),
         SHADER("光影包", "shader"),
+        PLUGIN("插件", "plugin"),
         WORLD("世界", null);
 
         public final String display;
@@ -68,7 +69,7 @@ public final class Modrinth {
 
         /** 该分类是否应该带加载器（fabric/forge…）过滤 */
         public boolean usesLoader() {
-            return this == MOD || this == MODPACK;
+            return this == MOD || this == MODPACK || this == PLUGIN;
         }
     }
 

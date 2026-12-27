@@ -101,6 +101,8 @@ public final class IconLoader {
         }
 
         // 3. 其它 JavaFX 不认的格式：兜底借 Pillow 转 PNG
+        //    但 HTML/JSON 之类的错误响应直接放弃，别白起一个 Python 进程
+        if (!looksLikeImage(data)) return null;
         byte[] png = PyBridge.decodeWebp(data, size);
         if (png == null || png.length == 0) return null;
         try {
@@ -115,6 +117,19 @@ public final class IconLoader {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** 粗略判断字节是不是常见图片格式（避免把 HTML 错误页丢给 Pillow） */
+    private static boolean looksLikeImage(byte[] d) {
+        if (d == null || d.length < 8) return false;
+        if ((d[0] & 0xFF) == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') return true;      // PNG
+        if ((d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8) return true;                          // JPEG
+        if (d[0] == 'G' && d[1] == 'I' && d[2] == 'F') return true;                                // GIF
+        if (d[0] == 'B' && d[1] == 'M') return true;                                               // BMP
+        if (d[0] == 'R' && d[1] == 'I' && d[2] == 'F' && d[3] == 'F') return true;                 // WebP/其它 RIFF
+        if ((d[0] == 'I' && d[1] == 'I') || (d[0] == 'M' && d[1] == 'M')) return true;             // TIFF
+        if ((d[0] & 0xFF) == 0x00 && (d[1] & 0xFF) == 0x00) return true;                           // ICO
+        return false;
     }
 
     /** 下载图片字节（带 UA、超时、重试一次） */
