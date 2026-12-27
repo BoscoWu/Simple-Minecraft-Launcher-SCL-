@@ -35,8 +35,6 @@ public final class ServerPage {
 
     private final BorderPane root = new BorderPane();
     private final VBox serverListBox = new VBox(2);
-    private final TextArea console = new TextArea();
-    private final TextField commandInput = new TextField();
 
     private ComboBox<String> typeCombo;
     private ComboBox<String> versionCombo;
@@ -47,8 +45,6 @@ public final class ServerPage {
         this.window = window;
         this.config = config;
         this.serverManager = new ServerManager(Constants.SERVER_DIR);
-        serverManager.addLogListener(line ->
-                Platform.runLater(() -> appendConsole(line)));
         serverManager.addExitListener(() ->
                 Platform.runLater(() -> window.setStatus("服务器已停止")));
         build();
@@ -109,54 +105,7 @@ public final class ServerPage {
         listScroll.setContent(serverListBox);
         page.getChildren().add(listScroll);
 
-        // ---------- 控制台标题行 ----------
-        HBox consoleHead = new HBox(8);
-        consoleHead.setAlignment(Pos.CENTER_LEFT);
-        Label consoleTitle = new Label("服务器控制台");
-        consoleTitle.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-        Button clearBtn = new Button("清空日志");
-        clearBtn.getStyleClass().add("btn-gray");
-        clearBtn.setOnAction(e -> console.clear());
-        Button copyBtn = new Button("复制");
-        copyBtn.getStyleClass().add("btn-gray");
-        copyBtn.setOnAction(e -> {
-            ClipboardContent cc = new ClipboardContent();
-            cc.putString(console.getText());
-            Clipboard.getSystemClipboard().setContent(cc);
-        });
-        consoleHead.getChildren().addAll(consoleTitle, sp, copyBtn, clearBtn);
-        page.getChildren().add(consoleHead);
-
-        // ---------- 控制台 ----------
-        console.setEditable(false);
-        console.setWrapText(false);
-        console.setStyle("-fx-font-family: 'Consolas','Courier New',monospace;"
-                + "-fx-font-size: 12px;");
-        VBox.setVgrow(console, Priority.ALWAYS);
-        page.getChildren().add(console);
-
-        // ---------- 命令输入行 ----------
-        HBox cmdRow = new HBox(8);
-        cmdRow.setAlignment(Pos.CENTER_LEFT);
-        commandInput.setPromptText("输入服务器命令，回车发送...");
-        HBox.setHgrow(commandInput, Priority.ALWAYS);
-        commandInput.setOnAction(e -> sendCommand());
-        Button sendBtn = new Button("发送");
-        sendBtn.getStyleClass().add("btn-primary");
-        sendBtn.setOnAction(e -> sendCommand());
-        Button stopBtn = new Button("停止");
-        stopBtn.getStyleClass().add("btn-danger");
-        stopBtn.setOnAction(e -> {
-            window.setStatus("正在停止服务器...");
-            CompletableFuture.runAsync(() -> {
-                serverManager.stop();
-                Platform.runLater(() -> window.setStatus("服务器已停止"));
-            });
-        });
-        cmdRow.getChildren().addAll(commandInput, sendBtn, stopBtn);
-        page.getChildren().add(cmdRow);
+        VBox.setVgrow(listScroll, Priority.ALWAYS);
 
         root.setCenter(page);
 
@@ -239,7 +188,7 @@ public final class ServerPage {
             Button settingsBtn = new Button("设置");
             settingsBtn.getStyleClass().add("btn-default");
             settingsBtn.setStyle("-fx-padding: 3 14 3 14; -fx-font-size: 12px;");
-            settingsBtn.setTooltip(new Tooltip("修改 server.properties"));
+            settingsBtn.setTooltip(new Tooltip("服务器设置：仪表盘 / 配置 / 插件 / 日志"));
             settingsBtn.setOnAction(e -> openServerSettings(id));
 
             Button startBtn = new Button("启动");
@@ -261,7 +210,8 @@ public final class ServerPage {
 
     /** 打开服务器设置（整页覆盖，左侧分类） */
     private void openServerSettings(String serverId) {
-        window.showOverlay(new ServerSettingsPage(window, config, serverManager, serverId).root());
+        window.showOverlay(new ServerSettingsPage(window, config, serverManager, serverId,
+                this::startServer, this::stopServer).root());
     }
 
     // ---------------- 安装 ----------------
@@ -287,10 +237,7 @@ public final class ServerPage {
                         ServerManager.ServerType.of(type), version, memFinal, "1G",
                         stage -> {
                             DownloadTaskManager.stage(task, stage);
-                            Platform.runLater(() -> {
-                                window.setProgress(stage, 0.5, "");
-                                appendConsole(stage);
-                            });
+                            Platform.runLater(() -> window.setProgress(stage, 0.5, ""));
                         },
                         (cur, total) -> DownloadTaskManager.progress(task, cur, total));
                 DownloadTaskManager.done(task);
@@ -319,7 +266,7 @@ public final class ServerPage {
 
     // ---------------- 启动 ----------------
 
-    private void startServer(String serverId) {
+    public void startServer(String serverId) {
         Path dir = serverManager.serverDir(serverId);
 
         // 检查 EULA
@@ -334,12 +281,10 @@ public final class ServerPage {
             confirm.initOwner(window.stage());
             Optional<ButtonType> r = confirm.showAndWait();
             if (r.isEmpty() || r.get() != ButtonType.OK && r.get() != ButtonType.YES) {
-                appendConsole("[系统] 已取消启动（未同意 EULA）");
                 return;
             }
             try {
                 ServerManager.setEula(dir, true);
-                appendConsole("[系统] 已同意 EULA，写入 eula=true");
             } catch (Exception e) {
                 alert(Alert.AlertType.ERROR, "写入 eula.txt 失败:\n" + e.getMessage());
                 return;
@@ -374,6 +319,19 @@ public final class ServerPage {
         });
     }
 
+    /** 停止当前运行的服务器（仪表盘 / 日志页也会调用） */
+    public void stopServer() {
+        window.setStatus("正在停止服务器...");
+        CompletableFuture.runAsync(() -> {
+            try {
+                serverManager.stop();
+            } catch (Exception e) {
+                Log.warn("停止服务器失败: " + e.getMessage());
+            }
+            Platform.runLater(() -> window.setStatus("服务器已停止"));
+        });
+    }
+
     // ---------------- 删除 ----------------
 
     private void deleteServer(String serverId) {
@@ -404,7 +362,6 @@ public final class ServerPage {
             Platform.runLater(() -> {
                 refreshServerList();
                 if (ok) {
-                    appendConsole("[系统] 服务器 " + serverId + " 已删除");
                     window.setStatus("已删除 " + serverId);
                 } else {
                     alert(Alert.AlertType.ERROR,
@@ -414,23 +371,6 @@ public final class ServerPage {
                 }
             });
         });
-    }
-
-    // ---------------- 控制台 ----------------
-
-    private void sendCommand() {
-        String cmd = commandInput.getText().trim();
-        if (cmd.isEmpty()) return;
-        if (!serverManager.isRunning()) {
-            appendConsole("[系统] 服务器未运行");
-            return;
-        }
-        serverManager.sendCommand(cmd);
-        commandInput.clear();
-    }
-
-    private void appendConsole(String line) {
-        console.appendText(line + "\n");
     }
 
     private void alert(Alert.AlertType type, String msg) {
