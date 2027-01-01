@@ -1,8 +1,10 @@
 package com.simplemc.launcher.ui.page;
 
+import com.simplemc.launcher.core.AiLogAnalyzer;
 import com.simplemc.launcher.core.DownloadTaskManager;
 import com.simplemc.launcher.core.JavaManager;
 import com.simplemc.launcher.core.UpdateManager;
+import com.simplemc.launcher.ui.AiAnalysisDialog;
 import com.simplemc.launcher.ui.MainWindow;
 import com.simplemc.launcher.ui.Theme;
 import com.simplemc.launcher.util.Config;
@@ -27,6 +29,11 @@ public final class SettingsPage {
     private final Config config;
     private final BorderPane root = new BorderPane();
 
+    private ComboBox<String> aiProviderCombo;
+    private TextField aiBaseField;
+    private TextField aiModelField;
+    private PasswordField aiKeyField;
+    private CheckBox aiAutoCheck;
     private TextField windowTitleField;
     private TextField jvmArgsField;
     private TextField gameArgsField;
@@ -531,6 +538,103 @@ public final class SettingsPage {
         javaBox.getChildren().addAll(javaRow, javaInstallRow, javaHint);
         page.getChildren().add(sectionCard("Java 选择", javaBox));
 
+        // ---------- AI 错误分析 ----------
+        VBox aiBox = new VBox(10);
+        CheckBox aiAuto = new CheckBox("游戏崩溃或启动失败时自动分析错误日志");
+        aiAutoCheck = aiAuto;
+        aiAuto.setSelected(AiLogAnalyzer.analysisEnabled(config));
+        aiAuto.setStyle("-fx-text-fill: " + Theme.TEXT + ";");
+        aiAuto.selectedProperty().addListener((o, a, b) ->
+                config.set(AiLogAnalyzer.KEY_ENABLED, b).save());
+
+        HBox aiProviderRow = new HBox(8);
+        aiProviderRow.setAlignment(Pos.CENTER_LEFT);
+        Label aiProviderLabel = new Label("AI 服务");
+        aiProviderLabel.setPrefWidth(90);
+        aiProviderCombo = new ComboBox<>();
+        aiProviderCombo.getItems().addAll(
+                AiLogAnalyzer.PROVIDER_DEEPSEEK,
+                AiLogAnalyzer.PROVIDER_OPENAI,
+                AiLogAnalyzer.PROVIDER_CUSTOM);
+        aiProviderCombo.setValue(AiLogAnalyzer.provider(config));
+        aiProviderCombo.setPrefWidth(240);
+        aiProviderRow.getChildren().addAll(aiProviderLabel, aiProviderCombo);
+
+        HBox aiBaseRow = new HBox(8);
+        aiBaseRow.setAlignment(Pos.CENTER_LEFT);
+        Label aiBaseLabel = new Label("接口地址");
+        aiBaseLabel.setPrefWidth(90);
+        aiBaseField = new TextField(AiLogAnalyzer.baseUrl(config));
+        aiBaseField.setPromptText("https://api.deepseek.com 或 https://api.openai.com/v1");
+        HBox.setHgrow(aiBaseField, Priority.ALWAYS);
+        aiBaseRow.getChildren().addAll(aiBaseLabel, aiBaseField);
+
+        HBox aiModelRow = new HBox(8);
+        aiModelRow.setAlignment(Pos.CENTER_LEFT);
+        Label aiModelLabel = new Label("模型");
+        aiModelLabel.setPrefWidth(90);
+        aiModelField = new TextField(AiLogAnalyzer.model(config));
+        aiModelField.setPromptText("deepseek-chat / gpt-4o-mini");
+        aiModelField.setPrefWidth(240);
+        aiModelRow.getChildren().addAll(aiModelLabel, aiModelField);
+
+        HBox aiKeyRow = new HBox(8);
+        aiKeyRow.setAlignment(Pos.CENTER_LEFT);
+        Label aiKeyLabel = new Label("API 密钥");
+        aiKeyLabel.setPrefWidth(90);
+        aiKeyField = new PasswordField();
+        String savedAiKey = config.getString(AiLogAnalyzer.KEY_API_KEY);
+        aiKeyField.setText(savedAiKey == null ? "" : savedAiKey);
+        aiKeyField.setPromptText("粘贴你的 API Key（仅保存在本机配置文件）");
+        HBox.setHgrow(aiKeyField, Priority.ALWAYS);
+        aiKeyRow.getChildren().addAll(aiKeyLabel, aiKeyField);
+
+        HBox aiActionRow = new HBox(10);
+        aiActionRow.setAlignment(Pos.CENTER_LEFT);
+        Button aiAnalyzeBtn = new Button("分析最近错误日志");
+        aiAnalyzeBtn.getStyleClass().add("btn-default");
+        aiAnalyzeBtn.setOnAction(e -> {
+            saveAiSettings();
+            String key = aiKeyField.getText() == null ? "" : aiKeyField.getText().trim();
+            String base = aiBaseField.getText() == null ? "" : aiBaseField.getText().trim();
+            String model = aiModelField.getText() == null ? "" : aiModelField.getText().trim();
+            if (key.isEmpty() || base.isEmpty() || model.isEmpty()) {
+                alert(Alert.AlertType.WARNING, "请先填写 AI API 密钥、接口地址和模型");
+                return;
+            }
+            AiAnalysisDialog.show(window, config, aiGameDir(),
+                    "手动分析：最近一次错误日志");
+        });
+        aiActionRow.getChildren().add(aiAnalyzeBtn);
+
+        aiProviderCombo.valueProperty().addListener((o, oldV, newV) -> {
+            if (newV == null) return;
+            if (!AiLogAnalyzer.PROVIDER_CUSTOM.equals(newV)) {
+                aiBaseField.setText(AiLogAnalyzer.defaultBaseUrl(newV));
+                aiModelField.setText(AiLogAnalyzer.defaultModel(newV));
+            }
+            saveAiSettings();
+        });
+        // 失焦自动保存：只填了密钥没点保存也能生效
+        javafx.beans.value.ChangeListener<Boolean> saveAiOnBlur = (o, was, now) -> {
+            if (!now) saveAiSettings();
+        };
+        aiBaseField.focusedProperty().addListener(saveAiOnBlur);
+        aiModelField.focusedProperty().addListener(saveAiOnBlur);
+        aiKeyField.focusedProperty().addListener(saveAiOnBlur);
+
+        Label aiHint = new Label(
+                "需要自备 OpenAI 兼容接口的 API 密钥（DeepSeek / OpenAI / 自定义）。"
+                + "游戏异常退出、出现新的崩溃报告或启动失败时，会自动把最近的启动器日志、"
+                + "游戏日志与崩溃报告发送到所选 AI 服务并弹出分析结果；"
+                + "密钥只保存在本机 launcher_config.json，不会上传到启动器服务器。");
+        aiHint.setWrapText(true);
+        aiHint.getStyleClass().add("muted");
+
+        aiBox.getChildren().addAll(aiAuto, aiProviderRow, aiBaseRow, aiModelRow,
+                aiKeyRow, aiActionRow, aiHint);
+        page.getChildren().add(sectionCard("AI 错误分析", aiBox));
+
         // ---------- 启动器更新 ----------
         VBox updateBox = new VBox(10);
         HBox updateRow = new HBox(10);
@@ -1026,6 +1130,7 @@ public final class SettingsPage {
         com.simplemc.launcher.util.Downloader.setDefaultConnections(
                 threadsSpinner.getValue());
         com.simplemc.launcher.util.ProxyUtil.apply(proxyField.getText());
+        saveAiSettings();
         alert(Alert.AlertType.INFORMATION,
                 "设置已保存（下载线程数：" + threadsSpinner.getValue() + "）");
         Log.info("设置已保存, 下载线程=" + threadsSpinner.getValue()
@@ -1049,7 +1154,41 @@ public final class SettingsPage {
         autoMemCheck.setSelected(true);
         maxMemSlider.setValue(2048);
         minMemSlider.setValue(1024);
+        if (aiAutoCheck != null) aiAutoCheck.setSelected(true);
+        if (aiProviderCombo != null) {
+            aiProviderCombo.setValue(AiLogAnalyzer.PROVIDER_DEEPSEEK);
+            aiBaseField.setText(AiLogAnalyzer.defaultBaseUrl(AiLogAnalyzer.PROVIDER_DEEPSEEK));
+            aiModelField.setText(AiLogAnalyzer.defaultModel(AiLogAnalyzer.PROVIDER_DEEPSEEK));
+        }
         alert(Alert.AlertType.INFORMATION, "已恢复默认值，记得点击「保存设置」");
+    }
+
+    private void saveAiSettings() {
+        if (aiProviderCombo == null) return;
+        config.set(AiLogAnalyzer.KEY_PROVIDER,
+                        aiProviderCombo.getValue() == null ? AiLogAnalyzer.PROVIDER_DEEPSEEK
+                                : aiProviderCombo.getValue())
+                .set(AiLogAnalyzer.KEY_BASE_URL,
+                        aiBaseField.getText() == null ? "" : aiBaseField.getText().trim())
+                .set(AiLogAnalyzer.KEY_MODEL,
+                        aiModelField.getText() == null ? "" : aiModelField.getText().trim())
+                .set(AiLogAnalyzer.KEY_API_KEY,
+                        aiKeyField.getText() == null ? "" : aiKeyField.getText().trim())
+                .set(AiLogAnalyzer.KEY_ENABLED, aiAutoCheck != null && aiAutoCheck.isSelected())
+                .save();
+    }
+
+    /** 当前实例的游戏目录（用于 AI 分析读取错误日志） */
+    private java.nio.file.Path aiGameDir() {
+        String cur = config.getString("current_mc_dir");
+        if (cur != null && !cur.isBlank()) {
+            try {
+                java.nio.file.Path p = java.nio.file.Path.of(cur);
+                if (java.nio.file.Files.isDirectory(p)) return p;
+            } catch (Exception ignored) {
+            }
+        }
+        return Constants.MC_DIR;
     }
 
     private void openPath(String path) {

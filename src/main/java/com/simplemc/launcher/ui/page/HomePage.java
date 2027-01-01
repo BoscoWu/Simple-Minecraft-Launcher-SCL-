@@ -1465,6 +1465,7 @@ public final class HomePage {
                 activeLauncher = launcher;
                 Platform.runLater(() -> window.setProgress(
                         "正在启动 " + versionId + " ...", 0.6, ""));
+                final long launchStartMs = System.currentTimeMillis();
                 Process p = launcher.launch(opt);
                 Platform.runLater(() -> {
                     launching = false;
@@ -1474,6 +1475,10 @@ public final class HomePage {
                 });
                 // 用户点了停止按钮：游戏被强制结束的退出码按 0 处理（不显示/不使用 code 1）
                 int code = exitCodeForStop(p.waitFor());
+                final boolean stoppedByUser = stopRequested;
+                final boolean gameCrashed = !stoppedByUser && (code != 0
+                        || com.simplemc.launcher.core.AiLogAnalyzer.hasRecentCrashReport(
+                                config, mcDir, launchStartMs));
                 Log.info("游戏已退出 (code " + code + ")");
                 // Java 版本过低时游戏进程会直接退出并打印 UnsupportedClassVersionError，
                 // 这不是"启动失败"异常，所以这里从游戏日志里兜一下，弹带下载按钮的窗口
@@ -1489,6 +1494,10 @@ public final class HomePage {
                                 "游戏是用 Java " + needJava + " 编译的，当前 Java 版本过低。\n\n"
                                         + "点击下面的按钮下载安装 Java " + needJava + "。",
                                 needJava);
+                    } else if (gameCrashed) {
+                        maybeAutoAnalyze(mcDir, exitCode != 0
+                                ? "游戏异常退出 (code " + exitCode + ")"
+                                : "检测到新的游戏崩溃报告");
                     }
                 });
             } catch (Exception e) {
@@ -1518,6 +1527,7 @@ public final class HomePage {
                     }
 
                     showError("启动失败", msg);
+                    maybeAutoAnalyze(mcDir, "启动失败: " + msg);
                 });
             }
         });
@@ -1550,6 +1560,17 @@ public final class HomePage {
     /** 用户主动点了停止按钮时，把被强制结束的退出码统一视为 0 */
     private int exitCodeForStop(int rawCode) {
         return stopRequested ? 0 : rawCode;
+    }
+
+    /** 配置了 AI 密钥且开启自动分析时，弹出 AI 错误分析窗口 */
+    private void maybeAutoAnalyze(java.nio.file.Path mcDir, String reason) {
+        try {
+            if (!com.simplemc.launcher.core.AiLogAnalyzer.analysisEnabled(config)) return;
+            if (!com.simplemc.launcher.core.AiLogAnalyzer.isConfigured(config)) return;
+            com.simplemc.launcher.ui.AiAnalysisDialog.show(window, config, mcDir, reason);
+        } catch (Exception e) {
+            Log.warn("启动 AI 错误分析失败: " + e.getMessage());
+        }
     }
 
     // ---------------- 实例选择 ----------------
