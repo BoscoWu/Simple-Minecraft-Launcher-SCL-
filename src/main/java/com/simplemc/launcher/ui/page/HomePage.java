@@ -48,8 +48,14 @@ public final class HomePage {
     private final Label playerStatus = new Label();
     /** 正版登录时显示只读玩家名（名字来自微软账户，不能在启动器里改） */
     private final Label playerNameReadOnly = new Label();
-    private final ImageView avatarFace = new ImageView();
-    private final ImageView avatarHat = new ImageView();
+    // 头像用 Canvas 最近邻绘制：
+    // 脸部 96x96 保持原位（不压缩像素），帽子层 112x112 套在脸外面一圈
+    private static final double AVATAR_FACE_SIZE = 96;
+    private static final double AVATAR_HAT_SIZE = 112;
+    private final javafx.scene.canvas.Canvas avatarCanvas =
+            new javafx.scene.canvas.Canvas(AVATAR_HAT_SIZE, AVATAR_HAT_SIZE);
+    private Image avatarFaceImage;
+    private Image avatarHatImage;
     private volatile int avatarRequestSeq;
     private final Label versionLabel = new Label();
     private final Label welcomeTitle = new Label("欢迎使用极简 MC 启动器");
@@ -198,19 +204,16 @@ public final class HomePage {
 
         // 头像
         StackPane avatarPane = new StackPane();
-        avatarPane.setPrefSize(96, 96);
-        avatarPane.setMaxSize(96, 96);
-        // 与 PCL 一致：脸部画在 7/8 大小，帽子层铺满 96x96（比脸大一圈）叠在上面
-        avatarFace.setFitWidth(84);
-        avatarFace.setFitHeight(84);
-        avatarFace.setPreserveRatio(true);
-        avatarFace.setSmooth(false);
-        avatarHat.setFitWidth(96);
-        avatarHat.setFitHeight(96);
-        avatarHat.setPreserveRatio(true);
-        avatarHat.setSmooth(false);
-        avatarPane.getChildren().addAll(avatarFace, avatarHat);
-        VBox.setMargin(avatarPane, new Insets(6, 0, 4, 0));
+        avatarPane.setPrefSize(AVATAR_FACE_SIZE, AVATAR_FACE_SIZE);
+        avatarPane.setMinSize(AVATAR_FACE_SIZE, AVATAR_FACE_SIZE);
+        avatarPane.setMaxSize(AVATAR_FACE_SIZE, AVATAR_FACE_SIZE);
+        // Canvas 112x112 在 96x96 的框里居中：脸在 (8,8)-(104,104) 即原头像位置，
+        // 帽子层画满整张 112x112，向红框外侧扩出 8px 一圈
+        avatarCanvas.setWidth(AVATAR_HAT_SIZE);
+        avatarCanvas.setHeight(AVATAR_HAT_SIZE);
+        avatarPane.getChildren().add(avatarCanvas);
+        // 底部留出帽子层向下扩出的 8px，避免被下面的玩家名盖住
+        VBox.setMargin(avatarPane, new Insets(6, 0, 12, 0));
         sidebar.getChildren().add(avatarPane);
 
         // 玩家名：
@@ -434,8 +437,7 @@ public final class HomePage {
 
     private void loadAvatar(String name) {
         // 先用占位图，真实皮肤到达后替换
-        avatarFace.setImage(makePlaceholder());
-        avatarHat.setImage(null);
+        setAvatarImages(makePlaceholder(), null);
         final int seq = ++avatarRequestSeq;
 
         final com.simplemc.launcher.core.YggdrasilAuth.Account tp = thirdPartyAccount;
@@ -499,8 +501,39 @@ public final class HomePage {
 
     private void applyAvatar(AvatarImages imgs) {
         if (imgs == null) return;
-        avatarFace.setImage(imgs.face());
-        avatarHat.setImage(imgs.hat());
+        setAvatarImages(imgs.face(), imgs.hat());
+    }
+
+    private void setAvatarImages(Image face, Image hat) {
+        avatarFaceImage = face;
+        avatarHatImage = hat;
+        drawAvatar();
+    }
+
+    /**
+     * 在 Canvas 上手动画头像：脸部保持 96x96 原位，帽子层 112x112 套在脸外面。
+     *
+     * <p>JavaFX 的 ImageView 在当前渲染环境里即使 smooth=false 也会插值，8x8 的
+     * 皮肤放大后发糊；Canvas 关闭 imageSmoothing 后是真正的最近邻，像素块清晰。
+     * 脸不缩放（8px -> 96px 正好 12 倍），帽子层 8px -> 112px 正好 14 倍，
+     * 两层都按整像素块对齐，帽子层向红框外多出一圈，不会挤占脸部。</p>
+     */
+    private void drawAvatar() {
+        javafx.scene.canvas.GraphicsContext gc = avatarCanvas.getGraphicsContext2D();
+        double s = avatarCanvas.getWidth();
+        gc.clearRect(0, 0, s, s);
+        gc.setImageSmoothing(false);
+        double offset = (s - AVATAR_FACE_SIZE) / 2;
+        if (avatarFaceImage != null) {
+            gc.drawImage(avatarFaceImage, 0, 0,
+                    avatarFaceImage.getWidth(), avatarFaceImage.getHeight(),
+                    offset, offset, AVATAR_FACE_SIZE, AVATAR_FACE_SIZE);
+        }
+        if (avatarHatImage != null) {
+            gc.drawImage(avatarHatImage, 0, 0,
+                    avatarHatImage.getWidth(), avatarHatImage.getHeight(),
+                    0, 0, s, s);
+        }
     }
 
     /**
@@ -553,14 +586,14 @@ public final class HomePage {
     }
 
     private Image makePlaceholder() {
-        // 生成一个简单的灰色头像占位
+        // 8x8 的灰色棋盘格占位（与皮肤脸部同样大小，按整像素放大到 96x96）
         javafx.scene.image.WritableImage img =
-                new javafx.scene.image.WritableImage(96, 96);
+                new javafx.scene.image.WritableImage(8, 8);
         var writer = img.getPixelWriter();
-        for (int y = 0; y < 96; y++) {
-            for (int x = 0; x < 96; x++) {
-                boolean dark = (x / 12 + y / 12) % 2 == 0;
-                writer.setColor(x, y, dark ? Color.web("#b8b8b8") : Color.web("#a0a0a0"));
+        for (int y = 0; y < 8; y++) {
+            for (int x = 0; x < 8; x++) {
+                writer.setColor(x, y, (x + y) % 2 == 0
+                        ? Color.web("#b8b8b8") : Color.web("#a0a0a0"));
             }
         }
         return img;
