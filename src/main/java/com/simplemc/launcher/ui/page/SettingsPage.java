@@ -4,7 +4,7 @@ import com.simplemc.launcher.core.AiLogAnalyzer;
 import com.simplemc.launcher.core.DownloadTaskManager;
 import com.simplemc.launcher.core.JavaManager;
 import com.simplemc.launcher.core.UpdateManager;
-import com.simplemc.launcher.ui.AiAnalysisDialog;
+import com.simplemc.launcher.ui.ErrorAnalysisDialog;
 import com.simplemc.launcher.ui.MainWindow;
 import com.simplemc.launcher.ui.Theme;
 import com.simplemc.launcher.util.Config;
@@ -552,12 +552,9 @@ public final class SettingsPage {
         Label aiProviderLabel = new Label("AI 服务");
         aiProviderLabel.setPrefWidth(90);
         aiProviderCombo = new ComboBox<>();
-        aiProviderCombo.getItems().addAll(
-                AiLogAnalyzer.PROVIDER_DEEPSEEK,
-                AiLogAnalyzer.PROVIDER_OPENAI,
-                AiLogAnalyzer.PROVIDER_CUSTOM);
+        aiProviderCombo.getItems().addAll(AiLogAnalyzer.PROVIDERS);
         aiProviderCombo.setValue(AiLogAnalyzer.provider(config));
-        aiProviderCombo.setPrefWidth(240);
+        aiProviderCombo.setPrefWidth(280);
         aiProviderRow.getChildren().addAll(aiProviderLabel, aiProviderCombo);
 
         HBox aiBaseRow = new HBox(8);
@@ -593,16 +590,12 @@ public final class SettingsPage {
         aiActionRow.setAlignment(Pos.CENTER_LEFT);
         Button aiAnalyzeBtn = new Button("分析最近错误日志");
         aiAnalyzeBtn.getStyleClass().add("btn-default");
+        aiAnalyzeBtn.setTooltip(new javafx.scene.control.Tooltip(
+                "不需要 AI 密钥也能分析：先做本地规则分析；填好密钥并开启 AI 后会补充 AI 分析"));
         aiAnalyzeBtn.setOnAction(e -> {
             saveAiSettings();
-            String key = aiKeyField.getText() == null ? "" : aiKeyField.getText().trim();
-            String base = aiBaseField.getText() == null ? "" : aiBaseField.getText().trim();
-            String model = aiModelField.getText() == null ? "" : aiModelField.getText().trim();
-            if (key.isEmpty() || base.isEmpty() || model.isEmpty()) {
-                alert(Alert.AlertType.WARNING, "请先填写 AI API 密钥、接口地址和模型");
-                return;
-            }
-            AiAnalysisDialog.show(window, config, aiGameDir(),
+            // 本地规则分析不需要 API 密钥；AI 是否参与由 ErrorAnalysisDialog 按配置决定
+            ErrorAnalysisDialog.show(window, config, aiGameDir(),
                     "手动分析：最近一次错误日志");
         });
         aiActionRow.getChildren().add(aiAnalyzeBtn);
@@ -624,10 +617,12 @@ public final class SettingsPage {
         aiKeyField.focusedProperty().addListener(saveAiOnBlur);
 
         Label aiHint = new Label(
-                "需要自备 OpenAI 兼容接口的 API 密钥（DeepSeek / OpenAI / 自定义）。"
-                + "游戏异常退出、出现新的崩溃报告或启动失败时，会自动把最近的启动器日志、"
-                + "游戏日志与崩溃报告发送到所选 AI 服务并弹出分析结果；"
-                + "密钥只保存在本机 launcher_config.json，不会上传到启动器服务器。");
+                "本地规则分析不需要 AI 和 API 密钥：游戏异常退出、出现新的崩溃报告或启动失败时，"
+                + "会自动按常见错误特征给出原因与解决建议。"
+                + "想要 AI 深度分析时，再选择服务商并填写对应的 API 密钥（DeepSeek / 通义千问 / "
+                + "智谱 GLM / Kimi / 硅基流动 / 豆包 / OpenAI / OpenRouter / Groq / 自定义）；"
+                + "开启后会把最近的启动器日志、游戏日志与崩溃报告发送到所选 AI 服务，"
+                + "结果显示在同一分析窗口里。密钥只保存在本机 launcher_config.json，不会上传到启动器服务器。");
         aiHint.setWrapText(true);
         aiHint.getStyleClass().add("muted");
 

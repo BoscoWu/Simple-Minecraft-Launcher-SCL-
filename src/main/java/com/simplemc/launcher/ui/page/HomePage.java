@@ -1562,14 +1562,12 @@ public final class HomePage {
         return stopRequested ? 0 : rawCode;
     }
 
-    /** 配置了 AI 密钥且开启自动分析时，弹出 AI 错误分析窗口 */
+    /** 错误日志分析：本地规则分析始终可用；配置了 AI 时会在同一窗口补充 AI 分析 */
     private void maybeAutoAnalyze(java.nio.file.Path mcDir, String reason) {
         try {
-            if (!com.simplemc.launcher.core.AiLogAnalyzer.analysisEnabled(config)) return;
-            if (!com.simplemc.launcher.core.AiLogAnalyzer.isConfigured(config)) return;
-            com.simplemc.launcher.ui.AiAnalysisDialog.show(window, config, mcDir, reason);
+            com.simplemc.launcher.ui.ErrorAnalysisDialog.show(window, config, mcDir, reason);
         } catch (Exception e) {
-            Log.warn("启动 AI 错误分析失败: " + e.getMessage());
+            Log.warn("启动错误日志分析失败: " + e.getMessage());
         }
     }
 

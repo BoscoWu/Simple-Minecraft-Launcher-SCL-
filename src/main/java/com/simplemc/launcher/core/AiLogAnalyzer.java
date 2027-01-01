@@ -34,7 +34,27 @@ public final class AiLogAnalyzer {
 
     public static final String PROVIDER_DEEPSEEK = "DeepSeek";
     public static final String PROVIDER_OPENAI = "OpenAI";
+    public static final String PROVIDER_QWEN = "通义千问（阿里云百炼）";
+    public static final String PROVIDER_ZHIPU = "智谱 GLM";
+    public static final String PROVIDER_KIMI = "Kimi（月之暗面）";
+    public static final String PROVIDER_SILICONFLOW = "硅基流动 SiliconFlow";
+    public static final String PROVIDER_DOUBAO = "豆包（火山方舟）";
+    public static final String PROVIDER_OPENROUTER = "OpenRouter";
+    public static final String PROVIDER_GROQ = "Groq";
     public static final String PROVIDER_CUSTOM = "自定义（OpenAI 兼容）";
+
+    /** 设置页下拉框里的可选 AI 服务（都是 OpenAI 兼容接口） */
+    public static final java.util.List<String> PROVIDERS = java.util.List.of(
+            PROVIDER_DEEPSEEK,
+            PROVIDER_QWEN,
+            PROVIDER_ZHIPU,
+            PROVIDER_KIMI,
+            PROVIDER_SILICONFLOW,
+            PROVIDER_DOUBAO,
+            PROVIDER_OPENAI,
+            PROVIDER_OPENROUTER,
+            PROVIDER_GROQ,
+            PROVIDER_CUSTOM);
 
     private static final String DEFAULT_BASE = "https://api.deepseek.com";
     private static final String DEFAULT_MODEL = "deepseek-chat";
@@ -58,15 +78,35 @@ public final class AiLogAnalyzer {
     }
 
     public static String defaultBaseUrl(String provider) {
-        if (PROVIDER_OPENAI.equals(provider)) return "https://api.openai.com/v1";
-        if (PROVIDER_CUSTOM.equals(provider)) return "";
-        return DEFAULT_BASE;
+        String p = provider == null ? "" : provider;
+        return switch (p) {
+            case PROVIDER_OPENAI -> "https://api.openai.com/v1";
+            case PROVIDER_QWEN -> "https://dashscope.aliyuncs.com/compatible-mode/v1";
+            case PROVIDER_ZHIPU -> "https://open.bigmodel.cn/api/paas/v4";
+            case PROVIDER_KIMI -> "https://api.moonshot.cn/v1";
+            case PROVIDER_SILICONFLOW -> "https://api.siliconflow.cn/v1";
+            case PROVIDER_DOUBAO -> "https://ark.cn-beijing.volces.com/api/v3";
+            case PROVIDER_OPENROUTER -> "https://openrouter.ai/api/v1";
+            case PROVIDER_GROQ -> "https://api.groq.com/openai/v1";
+            case PROVIDER_CUSTOM -> "";
+            default -> DEFAULT_BASE;
+        };
     }
 
     public static String defaultModel(String provider) {
-        if (PROVIDER_OPENAI.equals(provider)) return "gpt-4o-mini";
-        if (PROVIDER_CUSTOM.equals(provider)) return "";
-        return DEFAULT_MODEL;
+        String p = provider == null ? "" : provider;
+        return switch (p) {
+            case PROVIDER_OPENAI -> "gpt-4o-mini";
+            case PROVIDER_QWEN -> "qwen-plus";
+            case PROVIDER_ZHIPU -> "glm-4-flash";
+            case PROVIDER_KIMI -> "moonshot-v1-8k";
+            case PROVIDER_SILICONFLOW -> "deepseek-ai/DeepSeek-V3";
+            case PROVIDER_DOUBAO -> "";
+            case PROVIDER_OPENROUTER -> "openai/gpt-4o-mini";
+            case PROVIDER_GROQ -> "llama-3.3-70b-versatile";
+            case PROVIDER_CUSTOM -> "";
+            default -> DEFAULT_MODEL;
+        };
     }
 
     /** 实际使用的接口地址（留空时按服务商给默认值） */
@@ -74,7 +114,7 @@ public final class AiLogAnalyzer {
         if (cfg == null) return DEFAULT_BASE;
         String b = cfg.getString(KEY_BASE_URL);
         if (b == null || b.isBlank()) b = defaultBaseUrl(provider(cfg));
-        if (b == null || b.isBlank()) b = DEFAULT_BASE;
+        if (b == null) return "";
         return b.trim();
     }
 
@@ -83,7 +123,7 @@ public final class AiLogAnalyzer {
         if (cfg == null) return DEFAULT_MODEL;
         String m = cfg.getString(KEY_MODEL);
         if (m == null || m.isBlank()) m = defaultModel(provider(cfg));
-        if (m == null || m.isBlank()) m = DEFAULT_MODEL;
+        if (m == null) return "";
         return m.trim();
     }
 
@@ -102,6 +142,23 @@ public final class AiLogAnalyzer {
         if (cfg == null) return false;
         String key = cfg.getString(KEY_API_KEY);
         return key != null && !key.trim().isEmpty();
+    }
+
+    /** 是否具备调用 AI 的条件：自动分析开启、有密钥、接口地址与模型都不为空 */
+    public static boolean aiReady(Config cfg) {
+        if (cfg == null) return false;
+        return analysisEnabled(cfg) && isConfigured(cfg)
+                && !baseUrl(cfg).isBlank() && !model(cfg).isBlank();
+    }
+
+    /** 用已经收集好的日志文本请求 AI，避免重复读取日志文件 */
+    public static String analyzeWithLog(Config cfg, String logText, String reason) throws Exception {
+        if (cfg == null) throw new IllegalStateException("配置为空");
+        String apiKey = cfg.getString(KEY_API_KEY);
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            throw new IllegalStateException("未配置 AI API 密钥，请到「设置 → AI 错误分析」填写");
+        }
+        return askAi(apiKey.trim(), baseUrl(cfg), model(cfg), logText, reason);
     }
 
     /** 把用户填的接口地址补全成 chat/completions 地址 */
