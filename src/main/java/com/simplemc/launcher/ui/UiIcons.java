@@ -62,6 +62,7 @@ public final class UiIcons {
                     + "M3 12h18 M12 3c2.8 2.8 2.8 15.2 0 18 M12 3c-2.8 2.8-2.8 15.2 0 18";
             case "back" -> "M14.5 5L7.5 12l7 7";
             case "download" -> "M12 3.5V15 M7.5 10.5L12 15l4.5-4.5 M4.5 20h15";
+            case "stop" -> "M7 7h10v10H7z";
             case "close" -> "M6 6l12 12 M18 6L6 18";
             case "check" -> "M5 12.5l4.5 4.5L19 7";
             case "trash" -> "M4 7h16 M9.5 7V4.5h5V7 M6.8 7l.9 13h8.6l.9-13 M10 11v5 M14 11v5";

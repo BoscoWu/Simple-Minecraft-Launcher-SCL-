@@ -320,6 +320,8 @@ public final class Theme {
         }
         .download-fab:hover { -fx-background-color: %PRIMARY_HOVER%; }
         .download-fab:pressed { -fx-effect: dropshadow(gaussian, rgba(20,40,80,0.22), 10, 0, 0, 3); }
+        .stop-fab { -fx-background-color: %DANGER%; }
+        .stop-fab:hover { -fx-background-color: %DANGER_HOVER%; }
         .fab-badge {
             -fx-background-color: %DANGER%;
             -fx-background-radius: 999;

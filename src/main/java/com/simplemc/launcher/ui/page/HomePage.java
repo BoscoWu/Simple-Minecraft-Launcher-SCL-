@@ -81,6 +81,8 @@ public final class HomePage {
     private javafx.scene.control.Dialog<Void> loginDialog;
     private Label loginStatusLabel;
     private volatile boolean gameRunning = false;
+    private volatile boolean launching = false;
+    private volatile boolean stopRequested = false;
     /** 头像缓存（每次定时刷新不重复请求） */
     private final java.util.Map<String, AvatarImages> avatarCache =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -1319,27 +1321,24 @@ public final class HomePage {
     private void doLaunch() {
         if (gameRunning) {
             Alert a = new Alert(Alert.AlertType.CONFIRMATION,
-                    "游戏正在运行，是否强制停止？", ButtonType.YES, ButtonType.NO);
+                    "游戏正在运行，是否停止游戏？", ButtonType.YES, ButtonType.NO);
             a.initOwner(window.stage());
             a.showAndWait().ifPresent(bt -> {
-                if (bt == ButtonType.YES) {
-                    // 停掉当前实例对应的那个 launcher（可能是额外目录的）
-                    if (activeLauncher != null) {
-                        activeLauncher.stop();
-                    } else {
-                        gameLauncher.stop();
-                    }
-                    setGameRunning(false);
-                }
+                if (bt == ButtonType.YES) stopGameFromButton();
             });
             return;
         }
+        if (launching) return;
 
         String versionId = config.getString("current_version");
         if (versionId == null || versionId.isBlank()) {
             showError("无法启动", "请先在「下载」页面安装一个游戏版本");
             return;
         }
+
+        launching = true;
+        launchBtn.setDisable(true);
+        stopRequested = false;
 
         // 所有可能阻塞的操作（读 JSON、探测 Java、刷新正版令牌、准备 authlib）
         // 都放到后台线程，点击「启动游戏」后界面不会卡住。
@@ -1368,10 +1367,14 @@ public final class HomePage {
                 JavaManager.JavaInfo java = pickUserJava(javas, required);
                 if (java == null) {
                     int need = required;
-                    Platform.runLater(() -> showJavaMissingError("需要 Java " + need,
-                            "这个版本需要 Java " + need + "，当前没有可用的。\n\n"
-                                    + "点下面的按钮会自动下载安装（约 150 MB，从 Adoptium 官方源），"
-                                    + "装完再点一次「启动游戏」即可。", need));
+                    Platform.runLater(() -> {
+                        launching = false;
+                        launchBtn.setDisable(false);
+                        showJavaMissingError("需要 Java " + need,
+                                "这个版本需要 Java " + need + "，当前没有可用的。\n\n"
+                                        + "点下面的按钮会自动下载安装（约 150 MB，从 Adoptium 官方源），"
+                                        + "装完再点一次「启动游戏」即可。", need);
+                    });
                     return;
                 }
 
@@ -1464,17 +1467,22 @@ public final class HomePage {
                         "正在启动 " + versionId + " ...", 0.6, ""));
                 Process p = launcher.launch(opt);
                 Platform.runLater(() -> {
+                    launching = false;
                     setGameRunning(true);
                     window.setProgress("游戏运行中", 1.0, "");
                     window.setStatus("游戏运行中");
                 });
-                int code = p.waitFor();
+                // 用户点了停止按钮：游戏被强制结束的退出码按 0 处理（不显示/不使用 code 1）
+                int code = exitCodeForStop(p.waitFor());
+                Log.info("游戏已退出 (code " + code + ")");
                 // Java 版本过低时游戏进程会直接退出并打印 UnsupportedClassVersionError，
                 // 这不是"启动失败"异常，所以这里从游戏日志里兜一下，弹带下载按钮的窗口
                 final int needJava = detectJavaTooOld(code, mcDir);
+                final int exitCode = code;
                 Platform.runLater(() -> {
                     setGameRunning(false);
-                    window.setProgress("游戏已退出 (code " + code + ")", 0, "0%");
+                    stopRequested = false;
+                    window.setProgress("游戏已退出 (code " + exitCode + ")", 0, "0%");
                     window.setStatus("就绪");
                     if (needJava > 0) {
                         showJavaMissingError("无法启动",
@@ -1486,6 +1494,8 @@ public final class HomePage {
             } catch (Exception e) {
                 Log.error("启动失败", e);
                 Platform.runLater(() -> {
+                    launching = false;
+                    if (!gameRunning) launchBtn.setDisable(false);
                     window.setProgress("启动失败", 0, "0%");
                     String msg = String.valueOf(e.getMessage());
 
@@ -1515,7 +1525,31 @@ public final class HomePage {
 
     private void setGameRunning(boolean running) {
         gameRunning = running;
-        launchBtn.setText(running ? "停止游戏" : "启动游戏");
+        // 启动按钮始终显示「启动游戏」，不再变成停止按钮；运行中禁用防止重复启动
+        launchBtn.setText("启动游戏");
+        launchBtn.setDisable(running);
+        window.setGameStopVisible(running, this::stopGameFromButton);
+    }
+
+    /** 停止游戏：直接停进程，不弹确认框；退出码按 0 处理 */
+    private void stopGameFromButton() {
+        if (!gameRunning) return;
+        stopRequested = true;
+        window.setStatus("正在停止游戏...");
+        final GameLauncher launcher = activeLauncher != null && activeLauncher.isRunning()
+                ? activeLauncher : gameLauncher;
+        CompletableFuture.runAsync(() -> {
+            try {
+                launcher.stop();
+            } catch (Exception e) {
+                Log.warn("停止游戏失败: " + e.getMessage());
+            }
+        });
+    }
+
+    /** 用户主动点了停止按钮时，把被强制结束的退出码统一视为 0 */
+    private int exitCodeForStop(int rawCode) {
+        return stopRequested ? 0 : rawCode;
     }
 
     // ---------------- 实例选择 ----------------

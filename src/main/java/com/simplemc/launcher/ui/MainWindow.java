@@ -49,6 +49,9 @@ public final class MainWindow {
     private int pressSeq;
     // ---- 下载任务悬浮按钮 ----
     private javafx.scene.Node downloadFab;
+    private javafx.scene.Node stopFab;
+    private Runnable gameStopAction;
+    private StackPane floatingLayer;
     private Label fabBadge;
     private DownloadTaskPanel taskPanel;
     private javafx.scene.Node taskPanelOverlay;
@@ -622,6 +625,14 @@ public final class MainWindow {
     private StackPane buildCenterWithDownloadFab() {
         StackPane stack = new StackPane(contentHost);
 
+        // 右下角悬浮按钮层：下载按钮和停止按钮都放在这里（位置重叠）
+        floatingLayer = new StackPane();
+        floatingLayer.setPickOnBounds(false);
+        floatingLayer.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        StackPane.setAlignment(floatingLayer, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(floatingLayer, new Insets(0, 18, 18, 0));
+        stack.getChildren().add(floatingLayer);
+
         Button fab = new Button();
         fab.getStyleClass().add("download-fab");
         fab.setGraphic(UiIcons.icon("download", 22, "#ffffff"));
@@ -641,13 +652,62 @@ public final class MainWindow {
         wrap.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         wrap.setPickOnBounds(false);
         StackPane.setAlignment(wrap, Pos.BOTTOM_RIGHT);
-        StackPane.setMargin(wrap, new Insets(0, 18, 18, 0));
         wrap.setVisible(false);
         wrap.setManaged(false);
         downloadFab = wrap;
+        floatingLayer.getChildren().add(wrap);
 
-        stack.getChildren().add(wrap);
+        // 停止游戏按钮：游戏运行中才显示，点击直接停止游戏（不弹确认框）
+        Button stop = new Button();
+        stop.getStyleClass().addAll("download-fab", "stop-fab");
+        stop.setGraphic(UiIcons.icon("stop", 18, "#ffffff"));
+        stop.setTooltip(new javafx.scene.control.Tooltip("停止游戏"));
+        stop.setFocusTraversable(false);
+        stop.setOnAction(e -> {
+            Runnable action = gameStopAction;
+            if (action != null) action.run();
+        });
+        StackPane stopWrap = new StackPane(stop);
+        stopWrap.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        stopWrap.setPickOnBounds(false);
+        StackPane.setAlignment(stopWrap, Pos.BOTTOM_RIGHT);
+        stopWrap.setVisible(false);
+        stopWrap.setManaged(false);
+        stopFab = stopWrap;
+        floatingLayer.getChildren().add(stopWrap);
+
         return stack;
+    }
+
+    /**
+     * 显示/隐藏右下角悬浮按钮，并按「先渲染的按钮在上面」维护叠放顺序。
+     *
+     * <p>JavaFX 的 StackPane 子节点越靠后越先绘制（在上层）。新出现的按钮放到
+     * 渲染列表最前面（最底层），先前已经显示（先渲染）的按钮保持在它上面；
+     * 多个按钮同样按出现先后依次从下往上叠。</p>
+     */
+    private void showFloating(javafx.scene.Node node, boolean show) {
+        if (node == null) return;
+        boolean wasVisible = node.isVisible();
+        if (show == wasVisible) return;
+        if (show) {
+            if (floatingLayer != null) {
+                floatingLayer.getChildren().remove(node);
+                floatingLayer.getChildren().add(0, node);
+                StackPane.setAlignment(node, Pos.BOTTOM_RIGHT);
+            }
+            node.setVisible(true);
+            node.setManaged(true);
+        } else {
+            node.setVisible(false);
+            node.setManaged(false);
+        }
+    }
+
+    /** 游戏运行状态变化：显示/隐藏右下角停止按钮；点击时执行 stopAction */
+    public void setGameStopVisible(boolean visible, Runnable stopAction) {
+        gameStopAction = stopAction;
+        showFloating(stopFab, visible);
     }
 
     /** 根据任务列表显示/隐藏圆形下载按钮及运行中数量角标 */
@@ -657,8 +717,7 @@ public final class MainWindow {
         int running = com.simplemc.launcher.core.DownloadTaskManager.runningCount();
         // 只在有下载正在进行时显示圆形按钮；全部完成后面板自动回主页并隐藏
         boolean show = running > 0 && taskPanel == null;
-        downloadFab.setVisible(show);
-        downloadFab.setManaged(show);
+        showFloating(downloadFab, show);
         if (fabBadge != null) {
             boolean b = running > 0;
             fabBadge.setText(String.valueOf(running));
