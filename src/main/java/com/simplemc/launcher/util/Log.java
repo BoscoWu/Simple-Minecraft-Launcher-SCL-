@@ -9,9 +9,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.function.Consumer;
 
-/**
- * 简洁日志：同时输出到控制台、文件，并可转发给界面。
- */
+
 public final class Log {
 
     private static final DateTimeFormatter FMT =
@@ -30,15 +28,9 @@ public final class Log {
     public static void error(String msg) { write("ERROR", msg, null); }
     public static void error(String msg, Throwable t) { write("ERROR", msg, t); }
 
-    /**
-     * 游戏进程的一行输出。
-     *
-     * <p>写进同一个日志文件并加 {@code [GAME]} 前缀，这样排查问题时
-     * 只读 {@code launcher.log} 就能看到全部过程：启动器做了什么、
-     * 游戏输出了什么、崩在哪里。</p>
-     *
-     * <p>不重复打印到控制台（游戏输出可能很多，避免刷屏）。</p>
-     */
+    
+
+
     public static void game(String line) {
         if (line == null) return;
         String time = LocalDateTime.now().format(FMT);
@@ -50,17 +42,17 @@ public final class Log {
         }
     }
 
-    /** 日志文件大小上限：超过就轮转成 .1 */
+    
     private static final long MAX_SIZE = 8L * 1024 * 1024;
 
-    /** 只写文件，不输出到控制台 */
+    
     private static synchronized void appendToFile(String text) {
         try {
             if (!fileReady) {
                 Files.createDirectories(Constants.DATA_DIR);
                 fileReady = true;
             }
-            // 超过 8MB 就换成 .1，避免日志无限增长
+            
             try {
                 if (Files.exists(Constants.LOG_FILE)
                         && Files.size(Constants.LOG_FILE) > MAX_SIZE) {
@@ -81,7 +73,7 @@ public final class Log {
         String time = LocalDateTime.now().format(FMT);
         String line = time + " [" + level + "] " + msg;
 
-        // 异常堆栈也要写进文件，否则日志里看不到失败原因
+        
         String trace = "";
         if (t != null) {
             StringWriter sw = new StringWriter();
@@ -89,7 +81,7 @@ public final class Log {
             trace = sw.toString();
         }
 
-        // 控制台
+        
         if ("ERROR".equals(level)) {
             System.err.println(line);
         } else {
@@ -99,7 +91,7 @@ public final class Log {
             System.err.println(trace);
         }
 
-        // 文件
+        
         StringBuilder sb = new StringBuilder(line);
         if (!trace.isEmpty()) {
             sb.append(System.lineSeparator()).append(trace);
@@ -109,7 +101,7 @@ public final class Log {
         }
         appendToFile(sb.toString());
 
-        // 界面
+        
         Consumer<String> sink = uiSink;
         if (sink != null) {
             try {

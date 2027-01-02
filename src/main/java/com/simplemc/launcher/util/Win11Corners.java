@@ -3,31 +3,19 @@ package com.simplemc.launcher.util;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/**
- * Windows 窗口圆角（Win11）/ 直角（Win10）。
- *
- * <p>JavaFX 的 {@code StageStyle.UNDECORATED} 窗口默认直角，
- * 需要 DWM 的 {@code DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE)}。</p>
- *
- * <p>句柄获取：JavaFX 的 {@code getPeer()} 在部分版本返回 null，反射不稳定。
- * 这里用 PowerShell + P/Invoke 按「进程 ID」枚举本进程的顶层窗口，
- * 取面积最大的作为主窗口，再设置圆角。不引入依赖，也不需要 --enable-preview。</p>
- */
+
 public final class Win11Corners {
 
-    /** DWMWCP_ROUND */
+    
     public static final int ROUND = 2;
-    /** DWMWCP_DONOTROUND */
+    
     public static final int SQUARE = 1;
 
     private Win11Corners() {}
 
-    /**
-     * 给当前进程的主窗口设置圆角偏好。
-     *
-     * @param preference 2 = 圆角，1 = 直角
-     * @return 成功返回窗口句柄，失败返回 0
-     */
+    
+
+
     public static long applyToMainWindow(int preference) {
         if (!Constants.isWindows()) return 0;
 
@@ -114,7 +102,7 @@ public final class Win11Corners {
             + "Write-Output ('hwnd=' + $h.ToInt64() + ' hr=' + $hr)\n";
     }
 
-    /** 按平台设置：Win11 圆角，Win10 直角 */
+    
     public static void applyByPlatform() {
         if (!Constants.isWindows()) return;
         boolean wantRound = Constants.useRoundedCorners();

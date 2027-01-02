@@ -35,12 +35,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * 服务器内容的 Modrinth 下载界面（下载插件或模组到服务器目录）。
- *
- * <p>从「服务器设置 → 插件 · 模组」进入，风格与下载中心里的模组页一致：
- * 搜索 + 排序 / 版本 / 加载器筛选 + 结果列表，下载到服务器的 plugins 或 mods 目录。</p>
- */
+
 public final class ServerContentBrowser {
 
     private final MainWindow window;
@@ -83,9 +78,9 @@ public final class ServerContentBrowser {
         return root;
     }
 
-    // ---------------- 加载器映射 ----------------
+    
 
-    /** 服务端类型 → Modrinth 加载器值 */
+    
     public static String loaderFor(String type) {
         String t = type == null ? "" : type.toLowerCase();
         return switch (t) {
@@ -124,7 +119,7 @@ public final class ServerContentBrowser {
         head.getChildren().addAll(back, title, sub, spacer);
         root.getChildren().add(head);
 
-        // 搜索行
+        
         HBox searchRow = new HBox(8);
         searchRow.setAlignment(Pos.CENTER_LEFT);
         search = new TextField();
@@ -134,7 +129,7 @@ public final class ServerContentBrowser {
         searchBtn.getStyleClass().add("btn-primary");
         searchRow.getChildren().addAll(search, searchBtn);
 
-        // 筛选栏
+        
         sortCombo = combo(new String[]{"相关度", "下载量", "最近更新", "最新发布", "关注数"},
                 "相关度", 120);
         String[] vers = mcVersion.isBlank() ? new String[]{"任意"}
@@ -153,7 +148,7 @@ public final class ServerContentBrowser {
         filterBar.setStyle("-fx-background-color: white; -fx-background-radius: 8;"
                 + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 8;");
 
-        // 结果列表
+        
         ScrollPane scroll = new ScrollPane(list);
         scroll.setFitToWidth(true);
         scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
@@ -230,7 +225,7 @@ public final class ServerContentBrowser {
         };
     }
 
-    // ---------------- 搜索 ----------------
+    
 
     private void doSearch() {
         final String query = search.getText() == null ? "" : search.getText().trim();
@@ -326,7 +321,7 @@ public final class ServerContentBrowser {
         return card;
     }
 
-    // ---------------- 下载 ----------------
+    
 
     private void install(Modrinth.Hit hit) {
         final String reqVer = versionValue(versionCombo.getValue());
@@ -387,7 +382,7 @@ public final class ServerContentBrowser {
         });
     }
 
-    /** 先按「所选加载器 + 游戏版本」找；找不到再依次放宽（兼容子类型加载器 / 不限制版本） */
+    
     private Modrinth.FileEntry findFile(String slug, String ver, List<String> loaders)
             throws Exception {
         for (String l : loaders) {
@@ -401,13 +396,13 @@ public final class ServerContentBrowser {
         return Modrinth.fileFor(slug, null, null);
     }
 
-    /** 加载器候选（包含兼容回退） */
+    
     private List<String> loaderCandidates(String selected) {
         LinkedHashSet<String> set = new LinkedHashSet<>();
         String base = selected == null || selected.isBlank() ? serverLoader : selected;
         if (!base.isBlank()) set.add(base.toLowerCase());
         if (pluginMode) {
-            // Paper/Purpur 等也兼容 Spigot/Bukkit 插件
+            
             set.add("paper");
             set.add("spigot");
             set.add("bukkit");

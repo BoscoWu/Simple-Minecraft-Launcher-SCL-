@@ -12,24 +12,18 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Modrinth 内容搜索与下载。
- */
+
 public final class Modrinth {
 
     private static final String API = "https://api.modrinth.com/v2";
 
-    /** 内容类别 */
-    /** MCIM：Modrinth / CurseForge 文件镜像（见 https://www.mcimirror.top/） */
+    
+    
     public static final String MCIM_BASE = "https://mod.mcimirror.top";
 
-    /**
-     * 给 Modrinth 文件地址补上镜像候选。
-     *
-     * <p>cdn.modrinth.com 在国内被限速得很厉害，MCIM 把同一个路径
-     * 挂在 mod.mcimirror.top 下。返回顺序：镜像在前、官方在后，
-     * 前面失败会自动落到官方。</p>
-     */
+    
+
+
     public static java.util.List<String> withMirrors(String url) {
         java.util.List<String> out = new java.util.ArrayList<>();
         if (url == null || url.isBlank()) return out;
@@ -55,32 +49,28 @@ public final class Modrinth {
         public final String projectType;
         Category(String d, String t) { display = d; projectType = t; }
 
-        /**
-         * 搜索用的 facet 条件。
-         *
-         * <p>数据包特殊：Modrinth 里它的 {@code project_type} 仍然是
-         * {@code mod}，只能靠 {@code categories:datapack} 区分；
-         * 用 {@code project_type:datapack} 会把普通模组也带出来。</p>
-         */
+        
+
+
         public String facetFilter() {
             if (this == DATAPACK) return "categories:datapack";
             return projectType == null ? null : "project_type:" + projectType;
         }
 
-        /** 该分类是否应该带加载器（fabric/forge…）过滤 */
+        
         public boolean usesLoader() {
             return this == MOD || this == MODPACK || this == PLUGIN;
         }
     }
 
-    /** 搜索结果条目 */
+    
     public record Hit(String id, String slug, String title, String description,
                       String iconUrl, long downloads, String author) {}
 
-    /** 文件条目 */
+    
     public record FileEntry(String url, String filename, String sha1, long size) {}
 
-    /** 项目的一个版本（附带主文件） */
+    
     public record ProjectVersion(String id, String name, String versionNumber,
                                  String versionType, String datePublished, long downloads,
                                  List<String> gameVersions, List<String> loaders,
@@ -88,39 +78,34 @@ public final class Modrinth {
 
     private Modrinth() {}
 
-    /**
-     * 搜索内容。
-     *
-     * @param category      类别
-     * @param query         关键词（可为空）
-     * @param gameVersion   游戏版本过滤（可为 null）
-     * @param loader        加载器过滤（可为 null）
-     * @param limit         返回条数
-     */
-    /**
-     * 搜索项目。
-     *
-     * <p>中文查询会先翻成英文再搜：Modrinth 只匹配项目标题，
-     * 而绝大多数模组标题是英文，直接搜「苹果皮」「旅行地图」会 0 条。
-     * 翻译结果排在前面，原文结果接在后面（去重），
-     * 这样搜「钠」既能看到 Sodium 本体，也能看到中文汉化包。</p>
-     */
+    
+
+
+    
+
+
     public static List<Hit> search(Category category, String query,
                                    String gameVersion, String loader, int limit)
             throws Exception {
         return search(category, query, gameVersion, loader, null, "downloads", limit);
     }
 
-    /**
-     * 带标签和排序的搜索。
-     *
-     * @param tag  分类标签（如 optimization / technology），null 表示不限
-     * @param sort 排序：relevance / downloads / updated / newest / follows
-     */
+    
+
+
     public static List<Hit> search(Category category, String query,
                                    String gameVersion, String loader,
                                    String tag, String sort, int limit)
             throws Exception {
+        
+        
+        if (category == Category.MOD && ChineseAlias.hasCjk(query)) {
+            List<Hit> wiki = McModSearch.searchMods(query, Math.min(limit, 12));
+            if (!wiki.isEmpty()) {
+                Log.info("MC百科中文搜索「" + query.trim() + "」→ " + wiki.size() + " 个结果");
+                return wiki;
+            }
+        }
         String alias = ChineseAlias.hasCjk(query)
                 ? ChineseAlias.resolve(query) : null;
         if (alias == null) {
@@ -130,7 +115,7 @@ public final class Modrinth {
         Log.info("中文搜索「" + query.trim() + "」→ 英文「" + alias + "」");
         List<Hit> primary = searchOnce(category, alias, gameVersion, loader, tag, sort, limit);
 
-        // 原文也搜一次，结果接在后面（避免把汉化包之类的漏掉）
+        
         List<Hit> merged = new ArrayList<>(primary);
         try {
             List<Hit> original = searchOnce(category, query, gameVersion, loader, tag, sort, limit);
@@ -155,11 +140,11 @@ public final class Modrinth {
                 .append("/search?limit=").append(limit)
                 .append("&index=").append(index);
 
-        // ---- facets：按分类分组，同组内 OR、组间 AND ----
+        
         List<String> groups = new ArrayList<>();
 
-        // 分类过滤。数据包在 Modrinth 里 project_type 是 mod，
-        // 必须用 categories:datapack 才能准确筛出数据包。
+        
+        
         String filter = category.facetFilter();
         if (filter != null) {
             groups.add("[\"" + filter + "\"]");
@@ -171,8 +156,8 @@ public final class Modrinth {
         if (tag != null && !tag.isBlank()) {
             groups.add("[\"categories:" + tag.toLowerCase() + "\"]");
         }
-        // 加载器只对模组 / 整合包有意义：
-        // 光影包、资源包、数据包挂 fabric 之类的分类会直接搜不到东西
+        
+        
         if (loader != null && !loader.isBlank() && category.usesLoader()) {
             groups.add("[\"categories:" + loader.toLowerCase() + "\"]");
         }
@@ -207,9 +192,26 @@ public final class Modrinth {
         return hits;
     }
 
-    /**
-     * 获取某个项目最新可用的文件。
-     */
+    
+    public static Hit fetchProject(String slugOrId) throws Exception {
+        JsonNode p = Http.fetchJson(API + "/project/"
+                        + URLEncoder.encode(slugOrId, StandardCharsets.UTF_8),
+                Duration.ofSeconds(20), null);
+        if (p == null || !p.has("id")) return null;
+        return new Hit(
+                p.path("id").asText(""),
+                p.path("slug").asText(slugOrId),
+                p.path("title").asText("?"),
+                p.path("description").asText(""),
+                p.path("icon_url").asText(""),
+                p.path("downloads").asLong(0),
+                ""
+        );
+    }
+
+    
+
+
     public static FileEntry latestFile(String slugOrId, String gameVersion, String loader)
             throws Exception {
         StringBuilder url = new StringBuilder(API)
@@ -233,7 +235,7 @@ public final class Modrinth {
         JsonNode files = first.path("files");
         if (!files.isArray() || files.isEmpty()) return null;
 
-        // 优先选 primary 文件
+        
         JsonNode chosen = files.get(0);
         for (JsonNode f : files) {
             if (f.path("primary").asBoolean(false)) {
@@ -249,11 +251,9 @@ public final class Modrinth {
         );
     }
 
-    /**
-     * 获取项目的全部版本（含主文件），按 Modrinth 返回顺序（最新在前）。
-     *
-     * <p>用于资源下载页：列出项目支持的所有游戏版本/加载器，而不是本地已安装的版本。</p>
-     */
+    
+
+
     public static List<ProjectVersion> allVersions(String slugOrId) throws Exception {
         JsonNode arr = versions(slugOrId);
         List<ProjectVersion> out = new ArrayList<>();
@@ -302,23 +302,20 @@ public final class Modrinth {
         return out;
     }
 
-    /** 获取项目详情 */
+    
     public static JsonNode project(String slugOrId) throws Exception {
         return Http.fetchJson(API + "/project/" + slugOrId, Duration.ofSeconds(20), null);
     }
 
-    /** 获取所有版本 */
+    
     public static JsonNode versions(String slugOrId) throws Exception {
         return Http.fetchJson(API + "/project/" + slugOrId + "/version",
                 Duration.ofSeconds(20), null);
     }
 
-    /**
-     * 获取某个项目支持的所有游戏版本（按 Modrinth 返回顺序，最新在前）。
-     *
-     * <p>用于「版本选择页」：把项目支持的版本与本地已安装版本求交集，
-     * 得到「当前适配的版本」。</p>
-     */
+    
+
+
     public static List<String> supportedGameVersions(String slugOrId) throws Exception {
         JsonNode arr = versions(slugOrId);
         java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
@@ -336,9 +333,9 @@ public final class Modrinth {
         return new ArrayList<>(set);
     }
 
-    /**
-     * 获取某个项目支持的所有加载器（小写）。
-     */
+    
+
+
     public static List<String> supportedLoaders(String slugOrId) throws Exception {
         JsonNode arr = versions(slugOrId);
         java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
@@ -356,17 +353,15 @@ public final class Modrinth {
         return new ArrayList<>(set);
     }
 
-    /**
-     * 按指定游戏版本 + 加载器取文件。
-     *
-     * @return 找不到返回 null
-     */
+    
+
+
     public static FileEntry fileFor(String slugOrId, String gameVersion, String loader)
             throws Exception {
         return latestFile(slugOrId, gameVersion, loader);
     }
 
-    /** 下载量格式化 */
+    
     public static String formatDownloads(long n) {
         if (n >= 100_000_000L) return String.format("%.1f亿", n / 100_000_000.0);
         if (n >= 10_000L) return String.format("%.1f万", n / 10_000.0);

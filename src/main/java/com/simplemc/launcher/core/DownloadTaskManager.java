@@ -5,16 +5,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * 全局下载任务管理器。
- *
- * <p>游戏版本、模组、整合包、服务端、插件、Java、启动器更新等下载操作
- * 都会在开始前 {@link #start(String)} 一个任务，并持续更新进度；界面右下角的
- * 圆形下载按钮和「任务管理」面板都从这里读取数据。</p>
- *
- * <p>任务进度有两种：已知总大小时按字节计算百分比；不知道总大小时
- * （例如只回报阶段文字）进度条显示为不确定状态。</p>
- */
+
 public final class DownloadTaskManager {
 
     private DownloadTaskManager() {}
@@ -24,13 +15,13 @@ public final class DownloadTaskManager {
     public static final class Task {
         public final String id = java.util.UUID.randomUUID().toString();
         public volatile String name = "下载";
-        /** 当前阶段说明，比如「下载文件」「解压中」「安装加载器」 */
+        
         public volatile String detail = "";
-        /** 已下载/已处理字节 */
+        
         public volatile long done;
-        /** 总字节；0 表示未知 */
+        
         public volatile long total;
-        /** 实时速度（字节/秒） */
+        
         public volatile double speed;
         public volatile Status status = Status.RUNNING;
         public volatile String error = "";
@@ -43,7 +34,7 @@ public final class DownloadTaskManager {
             return cancelFlag.get() || status == Status.CANCELLED;
         }
 
-        /** 0~1；未知总大小时返回 -1（不确定进度） */
+        
         public double progress() {
             if (status == Status.DONE) return 1.0;
             if (total > 0) {
@@ -66,7 +57,7 @@ public final class DownloadTaskManager {
     private static final List<Task> TASKS = new CopyOnWriteArrayList<>();
     private static final List<Runnable> LISTENERS = new CopyOnWriteArrayList<>();
 
-    /** 开始一个任务（状态为 RUNNING） */
+    
     public static Task start(String name) {
         Task t = new Task();
         t.name = (name == null || name.isBlank()) ? "下载" : name;
@@ -75,19 +66,16 @@ public final class DownloadTaskManager {
         return t;
     }
 
-    /** 更新当前阶段说明 */
+    
     public static void stage(Task t, String detail) {
         if (t == null || t.status != Status.RUNNING) return;
         t.detail = detail == null ? "" : detail;
         fire();
     }
 
-    /**
-     * 更新下载进度。
-     *
-     * @param done  已完成字节
-     * @param total 总字节；&lt;=0 表示未知
-     */
+    
+
+
     public static void progress(Task t, long done, long total) {
         if (t == null || t.status != Status.RUNNING) return;
         long now = System.currentTimeMillis();
@@ -108,7 +96,7 @@ public final class DownloadTaskManager {
         }
     }
 
-    /** 任务成功完成 */
+    
     public static void done(Task t) {
         if (t == null || t.status != Status.RUNNING) return;
         t.status = Status.DONE;
@@ -119,7 +107,7 @@ public final class DownloadTaskManager {
         fire();
     }
 
-    /** 任务失败（如果是用户取消的，保持「已取消」状态） */
+    
     public static void fail(Task t, String message) {
         if (t == null || t.status != Status.RUNNING) return;
         if (t.isCancelled()) {
@@ -135,14 +123,14 @@ public final class DownloadTaskManager {
         fire();
     }
 
-    /** 请求取消任务（下载线程会在下一个检查点中止） */
+    
     public static void cancel(Task t) {
         if (t == null) return;
         t.requestCancel();
         fire();
     }
 
-    /** 取消所有进行中的任务 */
+    
     public static void cancelAll() {
         for (Task t : TASKS) {
             if (t.status == Status.RUNNING) t.requestCancel();
@@ -150,14 +138,14 @@ public final class DownloadTaskManager {
         fire();
     }
 
-    /** 从列表里移除一个任务（取消中的任务也可以移除） */
+    
     public static void remove(Task t) {
         if (t == null) return;
         TASKS.remove(t);
         fire();
     }
 
-    /** 清除所有已结束的任务 */
+    
     public static void clearFinished() {
         TASKS.removeIf(t -> t.status != Status.RUNNING);
         fire();
@@ -177,7 +165,7 @@ public final class DownloadTaskManager {
         return n;
     }
 
-    /** 总进度 0~1；没有任何已知大小的任务时返回 -1 */
+    
     public static double overallProgress() {
         long done = 0, total = 0;
         for (Task t : TASKS) {
@@ -189,7 +177,7 @@ public final class DownloadTaskManager {
         return total > 0 ? Math.max(0.0, Math.min(1.0, (double) done / total)) : -1.0;
     }
 
-    /** 所有进行中任务的速度之和（字节/秒） */
+    
     public static double totalSpeed() {
         double s = 0;
         for (Task t : TASKS) {

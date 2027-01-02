@@ -32,9 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * 启动页：账户信息、实例选择、启动游戏。
- */
+
 public final class HomePage {
 
     private final MainWindow window;
@@ -46,10 +44,10 @@ public final class HomePage {
     private final Label playerName = new Label();
     private TextField playerNameField;
     private final Label playerStatus = new Label();
-    /** 正版登录时显示只读玩家名（名字来自微软账户，不能在启动器里改） */
+    
     private final Label playerNameReadOnly = new Label();
-    // 头像用 Canvas 最近邻绘制：
-    // 脸部 96x96 保持原位（不压缩像素），帽子层 112x112 套在脸外面一圈
+    
+    
     private static final double AVATAR_FACE_SIZE = 96;
     private static final double AVATAR_HAT_SIZE = 112;
     private final javafx.scene.canvas.Canvas avatarCanvas =
@@ -64,33 +62,33 @@ public final class HomePage {
     private final Button launchBtn = new Button("启动游戏");
 
     private AccountManager.Account account;
-    /** 正版账户缓存（避免界面线程调用 toAccount 触发网络刷新导致卡顿） */
+    
     private volatile AccountManager.Account premiumAccountCache;
-    /** 正版登录会话（MinecraftAuth 的 JavaAuthManager），离线时 null */
+    
     private AccountManager.Session premiumSession;
-    /** 第三方（外置）登录账号，null 表示没用 */
+    
     private com.simplemc.launcher.core.YggdrasilAuth.Account thirdPartyAccount;
-    /** 档案管理窗口（登录完要刷新它） */
+    
     private javafx.scene.control.Dialog<?> profileDialog;
     private VBox profileListBox;
-    /** 定时检查登录状态的计时器 */
+    
     private javafx.animation.Timeline sessionTimer;
-    /** 会话检查是否正在跑，避免重复 */
+    
     private boolean sessionCheckRunning;
-    /** 当前的设备码登录窗口 */
+    
     private javafx.scene.control.Dialog<Void> loginDialog;
     private Label loginStatusLabel;
     private volatile boolean gameRunning = false;
     private volatile boolean launching = false;
     private volatile boolean stopRequested = false;
-    /** 头像缓存（每次定时刷新不重复请求） */
+    
     private final java.util.Map<String, AvatarImages> avatarCache =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** 合成头像：脸部底图 + 帽子层（帽子层可能为 null） */
+    
     private record AvatarImages(Image face, Image hat) {}
 
-    /** 当前实际在跑的那个 launcher（可能是某个额外目录的实例） */
+    
     private volatile GameLauncher activeLauncher;
 
     public HomePage(MainWindow window, Config config) {
@@ -101,14 +99,11 @@ public final class HomePage {
         build();
     }
 
-    // ---------------- 多目录（"添加已有文件夹"）----------------
+    
 
-    /**
-     * 用户额外添加的 .minecraft 目录（不含主目录）。
-     *
-     * <p>存在配置 {@code extra_mc_dirs} 里，一行一个绝对路径。
-     * 这些目录下的 {@code versions/} 会和主目录一起列进实例选择。</p>
-     */
+    
+
+
     private List<java.nio.file.Path> extraMcDirs() {
         List<java.nio.file.Path> out = new ArrayList<>();
         String raw = config.getString("extra_mc_dirs");
@@ -137,7 +132,7 @@ public final class HomePage {
         config.set("extra_mc_dirs", sb.toString()).save();
     }
 
-    /** 主目录 + 额外目录 */
+    
     private List<java.nio.file.Path> allMcDirs() {
         List<java.nio.file.Path> out = new ArrayList<>();
         out.add(Constants.MC_DIR);
@@ -145,7 +140,7 @@ public final class HomePage {
         return out;
     }
 
-    /** 某个目录下装了哪些版本（扫 versions/&lt;id&gt;/&lt;id&gt;.json） */
+    
     private static List<String> versionsIn(java.nio.file.Path mcDir) {
         List<String> out = new ArrayList<>();
         java.nio.file.Path vdir = mcDir.resolve("versions");
@@ -161,7 +156,7 @@ public final class HomePage {
         return out;
     }
 
-    /** 当前选中实例所在的目录 */
+    
     private java.nio.file.Path currentMcDir() {
         String raw = config.getString("current_mc_dir");
         if (raw != null && !raw.isBlank()) {
@@ -174,7 +169,7 @@ public final class HomePage {
         return Constants.MC_DIR;
     }
 
-    /** 读版本 JSON（从指定目录） */
+    
     private static com.fasterxml.jackson.databind.JsonNode readVersionJsonIn(
             java.nio.file.Path mcDir, String versionId) throws Exception {
         java.nio.file.Path json = mcDir.resolve("versions").resolve(versionId)
@@ -188,14 +183,14 @@ public final class HomePage {
     }
 
     private void build() {
-        // ---------- 左侧边栏 ----------
+        
         VBox sidebar = new VBox(8);
         sidebar.getStyleClass().add("sidebar");
         sidebar.setAlignment(Pos.TOP_CENTER);
 
-        // 登录状态：显示在头像上方，一眼能看出现在是什么身份
-        // 居中要点：Label 默认宽度只有文字那么宽、靠左贴边，
-        // 必须撑满侧边栏宽度并设置居中对齐，文字才会在头像正中间。
+        
+        
+        
         playerStatus.getStyleClass().add("player-status");
         playerStatus.setWrapText(false);
         playerStatus.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
@@ -204,23 +199,23 @@ public final class HomePage {
         playerStatus.setPadding(new Insets(4, 0, 4, 0));
         sidebar.getChildren().add(playerStatus);
 
-        // 头像
+        
         StackPane avatarPane = new StackPane();
         avatarPane.setPrefSize(AVATAR_FACE_SIZE, AVATAR_FACE_SIZE);
         avatarPane.setMinSize(AVATAR_FACE_SIZE, AVATAR_FACE_SIZE);
         avatarPane.setMaxSize(AVATAR_FACE_SIZE, AVATAR_FACE_SIZE);
-        // Canvas 112x112 在 96x96 的框里居中：脸在 (8,8)-(104,104) 即原头像位置，
-        // 帽子层画满整张 112x112，向红框外侧扩出 8px 一圈
+        
+        
         avatarCanvas.setWidth(AVATAR_HAT_SIZE);
         avatarCanvas.setHeight(AVATAR_HAT_SIZE);
         avatarPane.getChildren().add(avatarCanvas);
-        // 底部留出帽子层向下扩出的 8px，避免被下面的玩家名盖住
+        
         VBox.setMargin(avatarPane, new Insets(6, 0, 12, 0));
         sidebar.getChildren().add(avatarPane);
 
-        // 玩家名：
-        //   离线 → 可编辑输入框（自己起名）
-        //   正版 → 只读文字（名字由微软账户决定，启动器里不能改）
+        
+        
+        
         playerNameField = new TextField(config.getString("username"));
         playerNameField.setStyle("-fx-font-size: 15px; -fx-font-weight: bold;"
                 + "-fx-alignment: center; -fx-pref-width: 180;");
@@ -234,7 +229,7 @@ public final class HomePage {
                 + "-fx-text-fill: " + Theme.TEXT + ";");
         sidebar.getChildren().addAll(playerNameField, playerNameReadOnly);
 
-        // 档案管理（头像下方）：点击打开档案列表，和 PCL 的「选择档案」一样
+        
         Button profileBtn = new Button("选择档案");
         profileBtn.getStyleClass().add("btn-default");
         profileBtn.setOnAction(e -> showProfileManager());
@@ -244,7 +239,7 @@ public final class HomePage {
         VBox.setVgrow(spacer, Priority.ALWAYS);
         sidebar.getChildren().add(spacer);
 
-        // 实例按钮
+        
         HBox instBtns = new HBox(8);
         instBtns.setAlignment(Pos.CENTER);
         Button instSelect = new Button("实例选择");
@@ -252,7 +247,7 @@ public final class HomePage {
         instSelect.setOnAction(e -> showInstancePicker());
         Button instSetting = new Button("实例设置");
         instSetting.getStyleClass().add("btn-primary");
-        // 打开「当前选中实例」的设置页，不是启动器全局设置
+        
         instSetting.setOnAction(e -> {
             String vid = config.getString("current_version");
             if (vid == null || vid.isBlank()) {
@@ -275,12 +270,12 @@ public final class HomePage {
         instBtns.getChildren().addAll(instSelect, instSetting);
         sidebar.getChildren().add(instBtns);
 
-        // 当前版本
+        
         versionLabel.getStyleClass().add("muted");
         versionLabel.setPadding(new Insets(8, 0, 6, 0));
         sidebar.getChildren().add(versionLabel);
 
-        // 启动按钮
+        
         launchBtn.getStyleClass().add("btn-launch");
         launchBtn.setMaxWidth(Double.MAX_VALUE);
         launchBtn.setOnAction(e -> doLaunch());
@@ -288,7 +283,7 @@ public final class HomePage {
 
         root.setLeft(sidebar);
 
-        // ---------- 右侧内容 ----------
+        
         VBox content = new VBox(6);
         content.setAlignment(Pos.TOP_CENTER);
         content.setPadding(new Insets(60, 20, 20, 20));
@@ -306,18 +301,18 @@ public final class HomePage {
         versionInfo.setText("版本: " + Constants.VERSION);
         gameDirInfo.setText("游戏目录: " + Constants.MC_DIR);
 
-        // 启动时静默恢复正版登录，并开始定时刷新登录状态
+        
         restorePremiumSession();
         startSessionWatcher();
     }
 
-    /** 刷新账户显示 */
+    
     public void refreshAccount() {
         String name = config.getString("username");
         if (name == null || name.isBlank()) name = "Steve";
         String mode = config.getString("auth_mode");
 
-        // 正版会话能用就用它，别用离线账户把令牌覆盖掉
+        
         String premiumName = premiumNameOrNull();
         boolean premium = premiumName != null;
         boolean third = !premium && thirdPartyAccount != null
@@ -326,7 +321,7 @@ public final class HomePage {
 
         if (premium) {
             name = premiumName;
-            // 只用缓存拼账户，绝不在这里同步刷新令牌（会卡界面）
+            
             AccountManager.Account cached = premiumAccountCache;
             if (cached == null) cached = AccountManager.cachedAccount(premiumSession);
             if (cached != null && cached.username != null && !cached.username.isBlank()) {
@@ -347,7 +342,7 @@ public final class HomePage {
             account.kind = mode.isBlank() ? "离线" : mode;
         }
 
-        // ---- 玩家名：正版/第三方只读，离线可编辑 ----
+        
         boolean fixed = premium || third;
         playerNameField.setVisible(!fixed);
         playerNameField.setManaged(!fixed);
@@ -359,7 +354,7 @@ public final class HomePage {
             playerNameField.setText(name);
         }
 
-        // ---- 头像上方的状态 ----
+        
         long leftMs = premium ? AccountManager.remainingMs(premiumSession) : 0;
         playerStatus.setText(third ? "第三方登录" : statusText(premium, name, leftMs));
         playerStatus.setStyle(fixed
@@ -368,7 +363,7 @@ public final class HomePage {
         loadAvatar(name);
     }
 
-    /** 正版会话可读时返回账户名，否则 null（只读缓存，不触发网络） */
+    
     private String premiumNameOrNull() {
         if (premiumSession == null) return null;
         AccountManager.Account cached = AccountManager.cachedAccount(premiumSession);
@@ -380,7 +375,7 @@ public final class HomePage {
         if (cached != null && cached.username != null && !cached.username.isBlank()) {
             return cached.username;
         }
-        // 最后用档案里保存的名字兜底
+        
         com.simplemc.launcher.core.AccountStore.Entry sel =
                 com.simplemc.launcher.core.AccountStore.selected();
         if (sel != null && sel.isPremium() && sel.name != null && !sel.name.isBlank()) {
@@ -389,26 +384,24 @@ public final class HomePage {
         return null;
     }
 
-    /**
-     * 头像上方的状态文案（抽成静态方法便于测试）。
-     *
-     * <p>只显示一行、居中：已登录 / 离线模式。</p>
-     */
+    
+
+
     static String statusText(boolean premium, String name, long leftMs) {
         return premium ? "已登录" : "离线模式";
     }
 
-    /** 把输入框里的名字应用为离线玩家名 */
+    
     private void applyPlayerName() {
         if (playerNameField == null) return;
         String name = playerNameField.getText() == null
                 ? "" : playerNameField.getText().trim();
         if (name.isBlank()) {
-            // 空名字恢复成当前已保存的
+            
             playerNameField.setText(config.getString("username"));
             return;
         }
-        // 合法的 Minecraft 名字：3-16 位字母数字下划线
+        
         if (!name.matches("[A-Za-z0-9_]{1,16}")) {
             Alert a = new Alert(Alert.AlertType.WARNING);
             a.setTitle("名字不合法");
@@ -425,7 +418,7 @@ public final class HomePage {
         }
         account = AccountManager.offline(name);
         config.set("username", name).set("auth_mode", "离线").save();
-        // 同步到当前选中的离线档案
+        
         com.simplemc.launcher.core.AccountStore.Entry sel =
                 com.simplemc.launcher.core.AccountStore.selected();
         if (sel != null && sel.isOffline()) {
@@ -438,7 +431,7 @@ public final class HomePage {
     }
 
     private void loadAvatar(String name) {
-        // 先用占位图，真实皮肤到达后替换
+        
         setAvatarImages(makePlaceholder(), null);
         final int seq = ++avatarRequestSeq;
 
@@ -459,27 +452,27 @@ public final class HomePage {
 
         CompletableFuture.runAsync(() -> {
             byte[] skin = null;
-            // 第三方账号：从它自己的皮肤站 API 取完整皮肤
+            
             if (third) {
                 skin = com.simplemc.launcher.core.YggdrasilAuth.fetchSkinPng(tp);
             }
-            // 正版账号：按 UUID 从 Mojang sessionserver 取皮肤
+            
             if (skin == null && premium && !uuid.isBlank()) {
                 skin = com.simplemc.launcher.core.YggdrasilAuth.fetchOfficialSkinPng(uuid);
             }
-            // 离线 / 以上失败：按玩家名取皮肤（mcheads.org 完整皮肤）
+            
             if (skin == null) {
                 skin = com.simplemc.launcher.core.YggdrasilAuth.fetchSkinByName(name);
             }
             AvatarImages imgs = skin == null ? null : splitSkin(skin);
             if (imgs == null) {
-                // 与 PCL 一样：找不到皮肤时按 UUID 选默认 Steve/Alex 皮肤（仍带头部帽子层）
+                
                 byte[] def = com.simplemc.launcher.core.YggdrasilAuth.fetchDefaultSkin(
                         defaultSkinVariant(uuid));
                 if (def != null) imgs = splitSkin(def);
             }
             if (imgs == null) {
-                // 最后兜底：按名字取 2D 头像（只有脸，无帽子层）
+                
                 byte[] head = com.simplemc.launcher.core.YggdrasilAuth.fetchHeadByName(name);
                 if (head != null) {
                     try {
@@ -494,7 +487,7 @@ public final class HomePage {
             if (result != null) {
                 avatarCache.put(key, result);
                 Platform.runLater(() -> {
-                    // 快速切换账号时，旧请求的结果不要覆盖新头像
+                    
                     if (seq == avatarRequestSeq) applyAvatar(result);
                 });
             }
@@ -512,14 +505,9 @@ public final class HomePage {
         drawAvatar();
     }
 
-    /**
-     * 在 Canvas 上手动画头像：脸部保持 96x96 原位，帽子层 112x112 套在脸外面。
-     *
-     * <p>JavaFX 的 ImageView 在当前渲染环境里即使 smooth=false 也会插值，8x8 的
-     * 皮肤放大后发糊；Canvas 关闭 imageSmoothing 后是真正的最近邻，像素块清晰。
-     * 脸不缩放（8px -> 96px 正好 12 倍），帽子层 8px -> 112px 正好 14 倍，
-     * 两层都按整像素块对齐，帽子层向红框外多出一圈，不会挤占脸部。</p>
-     */
+    
+
+
     private void drawAvatar() {
         javafx.scene.canvas.GraphicsContext gc = avatarCanvas.getGraphicsContext2D();
         double s = avatarCanvas.getWidth();
@@ -538,12 +526,9 @@ public final class HomePage {
         }
     }
 
-    /**
-     * 按 PCL 的方式从完整皮肤中裁出脸部（8,8）和帽子层（40,8）。
-     *
-     * <p>支持 64x64 标准皮肤与高清皮肤（128x128 等，按 width/64 计算倍数）。
-     * 裁出来的图保持原始像素，由 ImageView 用最近邻放大，帽子层透明叠加。</p>
-     */
+    
+
+
     private static AvatarImages splitSkin(byte[] skin) {
         try {
             Image img = new Image(new java.io.ByteArrayInputStream(skin));
@@ -570,7 +555,7 @@ public final class HomePage {
         }
     }
 
-    /** PCL 的默认皮肤选择：按 UUID 第 7/15/23 位十六进制是否为偶数判断 Steve/Alex */
+    
     private static String defaultSkinVariant(String uuid) {
         try {
             String id = uuid == null ? "" : uuid.replace("-", "");
@@ -588,7 +573,7 @@ public final class HomePage {
     }
 
     private Image makePlaceholder() {
-        // 8x8 的灰色棋盘格占位（与皮肤脸部同样大小，按整像素放大到 96x96）
+        
         javafx.scene.image.WritableImage img =
                 new javafx.scene.image.WritableImage(8, 8);
         var writer = img.getPixelWriter();
@@ -607,8 +592,8 @@ public final class HomePage {
             versionLabel.setText("未选择版本");
             return;
         }
-        // 与「实例设置」保持同一套显示名：
-        // 1) 自定义实例名（InstanceMeta） 2) 整合包自带名称（sclModpack.name） 3) 版本 ID
+        
+        
         java.nio.file.Path dir = currentMcDir();
         String display = null;
         try {
@@ -628,7 +613,7 @@ public final class HomePage {
         versionLabel.setText(display == null || display.isBlank() ? cur : display);
     }
 
-    /** 每次切换到启动页时调用：刷新版本/实例名称标签 */
+    
     public void refreshOnShow() {
         try {
             refreshVersionLabel();
@@ -637,14 +622,11 @@ public final class HomePage {
         }
     }
 
-    // ---------------- 登录 ----------------
+    
 
-    /**
-     * 点「离线」按钮：切回离线模式，名字可以自己填。
-     *
-     * <p>必须把正版会话也清掉，只改 auth_mode 是不够的 ——
-     * 否则 refreshAccount 还会读到 premiumSession，界面依旧显示正版。</p>
-     */
+    
+
+
     private void useOfflineName() {
         premiumSession = null;
         premiumAccountCache = null;
@@ -660,12 +642,9 @@ public final class HomePage {
         Log.info("已切换为离线模式");
     }
 
-    /**
-     * 第三方（外置）登录：Yggdrasil 皮肤站，如 LittleSkin。
-     *
-     * <p>填 API 根地址（皮肤站首页会告诉你是哪个，例如
-     * {@code https://littleskin.cn/api/yggdrasil}）+ 邮箱 + 密码。</p>
-     */
+    
+
+
     private void doThirdPartyLogin() {
         javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
         dlg.setTitle("第三方登录（外置验证）");
@@ -720,7 +699,7 @@ public final class HomePage {
                                 .set("username", acc.username)
                                 .set("auth_mode", "第三方")
                                 .save();
-                        // 存进档案列表并选中
+                        
                         com.simplemc.launcher.core.AccountStore.Entry entry =
                                 new com.simplemc.launcher.core.AccountStore.Entry();
                         entry.kind = "第三方";
@@ -734,7 +713,7 @@ public final class HomePage {
                         entry.clientToken = acc.clientToken;
                         com.simplemc.launcher.core.AccountStore.upsert(entry);
                         com.simplemc.launcher.core.AccountStore.select(entry.id);
-                        // 第三方登录优先于正版/离线
+                        
                         premiumSession = null;
                         AccountManager.clearSession();
                         dlg.close();
@@ -756,17 +735,9 @@ public final class HomePage {
         dlg.showAndWait();
     }
 
-    /**
-     * 正版登录。
-     *
-     * <p>整条链路交给 MinecraftAuth 库：设备代码 → MSA 令牌 →
-     * Xbox Live → XSTS → Minecraft 令牌。库内部用
-     * {@code MsaEnvironment.MICROSOFT_ONLINE_CONSUMERS}，
-     * 这是 Azure 注册的客户端 ID 唯一能走通的端点。</p>
-     *
-     * <p>点一下之后全自动：拿到设备码就复制到剪贴板 + 打开浏览器，
-     * 用户在浏览器里登录完，库自己轮询到结果。</p>
-     */
+    
+
+
     private void doPremiumLogin() {
         CompletableFuture.runAsync(() -> {
             AccountManager.Session session;
@@ -774,7 +745,7 @@ public final class HomePage {
                 session = AccountManager.login(code -> Platform.runLater(
                         () -> showDeviceLoginDialog(code)));
             } catch (Exception e) {
-                // 完整堆栈写日志，界面只显示可读原因
+                
                 Log.error("正版登录失败", e);
                 Log.warn("失败原因链: " + rootCause(e));
                 closeLoginDialogQuietly();
@@ -785,7 +756,7 @@ public final class HomePage {
         });
     }
 
-    /** 设备码窗口：显示码、复制、开浏览器；库在后台轮询 */
+    
     private void showDeviceLoginDialog(AccountManager.DeviceLogin code) {
         javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
         dlg.setTitle("Microsoft 正版登录");
@@ -818,7 +789,7 @@ public final class HomePage {
         dlg.getDialogPane().setContent(box);
         dlg.getDialogPane().setPrefWidth(440);
 
-        // 这里是 FX 线程，剪贴板才允许操作
+        
         copyToClipboard(code.userCode);
         openBrowser(code.verificationUri);
         dlg.show();
@@ -827,7 +798,7 @@ public final class HomePage {
         loginStatusLabel = status;
     }
 
-    /** 登录成功后的统一处理 */
+    
     private void onLoginSuccess(AccountManager.Session session) {
         premiumSession = session;
         AccountManager.saveSession(session);
@@ -842,7 +813,7 @@ public final class HomePage {
         config.set("username", acc.username)
                 .set("auth_mode", "正版")
                 .save();
-        // 存进档案列表并选中
+        
         com.simplemc.launcher.core.AccountStore.Entry e =
                 new com.simplemc.launcher.core.AccountStore.Entry();
         e.kind = "正版";
@@ -858,7 +829,7 @@ public final class HomePage {
         Log.info("正版登录成功: " + acc.username);
     }
 
-    /** 关闭登录窗口但不触发取消回调（登录已经结束时用） */
+    
     private void closeLoginDialogQuietly() {
         Platform.runLater(() -> {
             if (loginDialog != null) {
@@ -879,26 +850,22 @@ public final class HomePage {
         loginStatusLabel = null;
     }
 
-    /**
-     * 把库抛出的异常翻译成用户看得懂的话。
-     *
-     * <p>关键是<b>不要吞掉原始信息</b>：之前一律显示「登录超时」，
-     * 实际可能是 Xbox Live 4xx、网络读超时、或者没买游戏。
-     * 现在按异常类型分开说，并且始终附上原始错误。</p>
-     */
+    
+
+
     private static String friendlyAuthError(Throwable e) {
         if (e == null) return "未知错误";
         String raw = e.getMessage() == null ? "" : e.getMessage();
         if (raw.isBlank()) raw = e.getClass().getSimpleName();
         String name = e.getClass().getName();
 
-        // 1. 设备码等待超时（用户在浏览器里没完成授权）
+        
         if (e instanceof java.util.concurrent.TimeoutException) {
             return "等待授权超时。请重新点「正版登录」，"
                     + "并在浏览器页面里完成登录（设备码有效期 15 分钟）。";
         }
 
-        // 2. Xbox Live 拒绝
+        
         if (name.contains("XblRequestException")) {
             String hint = "";
             if (raw.contains("2148916233")) {
@@ -912,7 +879,7 @@ public final class HomePage {
             return "Xbox Live 认证被拒绝。" + hint + "\n\n原始错误：" + raw;
         }
 
-        // 3. Minecraft 服务拒绝
+        
         if (name.contains("MinecraftServicesRequestException")) {
             String low = raw.toLowerCase();
             if (low.contains("404") || low.contains("not found")
@@ -923,12 +890,12 @@ public final class HomePage {
             return "Minecraft 服务拒绝了请求。\n\n原始错误：" + raw;
         }
 
-        // 4. 微软账户（MSA）阶段
+        
         if (name.contains("MsaRequestException")) {
             return "微软账户认证失败。\n\n原始错误：" + raw;
         }
 
-        // 5. 网络超时
+        
         String low = raw.toLowerCase();
         if (low.contains("timed out") || low.contains("timeout")
                 || name.contains("Timeout")) {
@@ -940,7 +907,7 @@ public final class HomePage {
         return raw;
     }
 
-    /** 取最内层异常的可读信息，方便定位到底卡在哪一步 */
+    
     private static String rootCause(Throwable e) {
         Throwable t = e;
         StringBuilder sb = new StringBuilder();
@@ -954,7 +921,7 @@ public final class HomePage {
         }
         return sb.toString();
     }
-    /** 复制文本到系统剪贴板（必须在 FX 线程调用） */
+    
     private static void copyToClipboard(String text) {
         try {
             javafx.scene.input.ClipboardContent c = new javafx.scene.input.ClipboardContent();
@@ -965,7 +932,7 @@ public final class HomePage {
         }
     }
 
-    /** 用系统默认浏览器打开网址 */
+    
     private static void openBrowser(String url) {
         try {
             if (java.awt.Desktop.isDesktopSupported()) {
@@ -992,7 +959,7 @@ public final class HomePage {
         }
     }
 
-    /** 后台定时刷新正版登录状态：库会自动用 refresh_token 续期，失效则回落离线 */
+    
     private void startSessionWatcher() {
         if (sessionTimer != null) return;
         javafx.animation.Timeline t = new javafx.animation.Timeline(
@@ -1009,11 +976,11 @@ public final class HomePage {
         sessionCheckRunning = true;
         CompletableFuture.runAsync(() -> {
             try {
-                // 库内部判断过期，必要时自动续期
+                
                 AccountManager.Account acc = AccountManager.toAccount(premiumSession);
                 premiumAccountCache = acc;
                 AccountManager.saveSession(premiumSession);
-                // 同步刷新档案里的正版会话，下次切换档案还能用
+                
                 com.simplemc.launcher.core.AccountStore.Entry sel =
                         com.simplemc.launcher.core.AccountStore.selected();
                 if (sel != null && sel.isPremium()) {
@@ -1041,7 +1008,7 @@ public final class HomePage {
         });
     }
 
-    /** 启动时恢复选中的档案（正版 / 第三方 / 离线） */
+    
     private void restorePremiumSession() {
         com.simplemc.launcher.core.AccountStore.migrateIfNeeded(config);
         com.simplemc.launcher.core.AccountStore.Entry sel =
@@ -1052,9 +1019,9 @@ public final class HomePage {
         }
     }
 
-    // ---------------- 档案管理 ----------------
+    
 
-    /** 把选中的档案应用为当前账号 */
+    
     private void selectEntry(com.simplemc.launcher.core.AccountStore.Entry e) {
         if (e == null) return;
         premiumSession = null;
@@ -1091,7 +1058,7 @@ public final class HomePage {
         refreshAccount();
     }
 
-    /** 头像下方的「选择档案」：档案列表 + 编辑/删除 + 新建 */
+    
     private void showProfileManager() {
         javafx.scene.control.Dialog<Void> dlg = new javafx.scene.control.Dialog<>();
         dlg.setTitle("档案管理");
@@ -1117,7 +1084,7 @@ public final class HomePage {
 
         VBox box = new VBox(10, title, list, add);
         box.setPadding(new Insets(12, 8, 6, 8));
-        box.setPrefWidth(330);
+        box.setPrefWidth(380);
         dlg.getDialogPane().setContent(box);
         dlg.show();
     }
@@ -1154,16 +1121,34 @@ public final class HomePage {
             texts.getChildren().addAll(name, kind);
             HBox.setHgrow(texts, Priority.ALWAYS);
 
-            Button edit = new Button("✎");
-            edit.setStyle("-fx-background-color: transparent; -fx-font-size: 13px;"
-                    + "-fx-text-fill: " + (isSel ? "white" : Theme.PRIMARY)
-                    + "; -fx-cursor: hand;");
-            edit.setTooltip(new Tooltip("编辑"));
-            edit.setOnAction(ev -> {
-                ev.consume();
-                showEditProfile(e);
-                rebuildProfileRows(list, dlg);
-            });
+            Button edit;
+            if (e.isPremium()) {
+                edit = new Button("复制UUID");
+                edit.setStyle("-fx-background-color: transparent; -fx-font-size: 11.5px;"
+                        + "-fx-text-fill: " + (isSel ? "white" : Theme.PRIMARY)
+                        + "; -fx-cursor: hand; -fx-padding: 2 2 2 2;");
+                edit.setTooltip(new Tooltip("复制 UUID"));
+                edit.setOnAction(ev -> {
+                    ev.consume();
+                    if (e.uuid == null || e.uuid.isBlank()) {
+                        window.setStatus("该档案没有 UUID");
+                    } else {
+                        copyToClipboard(e.uuid);
+                        window.setStatus("已复制 UUID");
+                    }
+                });
+            } else {
+                edit = new Button("✎");
+                edit.setStyle("-fx-background-color: transparent; -fx-font-size: 13px;"
+                        + "-fx-text-fill: " + (isSel ? "white" : Theme.PRIMARY)
+                        + "; -fx-cursor: hand;");
+                edit.setTooltip(new Tooltip("编辑"));
+                edit.setOnAction(ev -> {
+                    ev.consume();
+                    showEditProfile(e);
+                    rebuildProfileRows(list, dlg);
+                });
+            }
 
             Button del = new Button("🗑");
             del.setStyle("-fx-background-color: transparent; -fx-font-size: 13px;"
@@ -1190,7 +1175,7 @@ public final class HomePage {
         }
     }
 
-    /** 编辑档案：离线改名；正版/第三方重新登录 */
+    
     private void showEditProfile(com.simplemc.launcher.core.AccountStore.Entry e) {
         if (e.isOffline()) {
             TextInputDialog d = new TextInputDialog(e.name);
@@ -1212,7 +1197,7 @@ public final class HomePage {
                 }
             });
         } else {
-            // 正版/第三方：重新登录会把新会话写进同 id 的档案
+            
             if (e.isPremium()) doPremiumLogin();
             else doThirdPartyLogin();
         }
@@ -1236,14 +1221,14 @@ public final class HomePage {
         });
     }
 
-    /** 新建档案 - 选择验证类型；返回是否真的新建了 */
+    
     private boolean showNewProfileDialog() {
         javafx.scene.control.Dialog<javafx.scene.control.ButtonType> dlg =
                 new javafx.scene.control.Dialog<>();
         dlg.setTitle("新建档案");
         dlg.initOwner(window.stage());
 
-        // 「继续」放到对话框自己的按钮栏里，和「取消」并排对齐
+        
         javafx.scene.control.ButtonType contType =
                 new javafx.scene.control.ButtonType("继续",
                         javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
@@ -1278,8 +1263,8 @@ public final class HomePage {
         java.util.Optional<javafx.scene.control.ButtonType> res = dlg.showAndWait();
         if (res.isEmpty() || res.get() != contType) return false;
 
-        // 等「新建档案」窗口彻底关掉后再开下一个对话框，
-        // 否则嵌套 showAndWait 会把新对话框的内容盖掉（之前出现空白窗口）
+        
+        
         boolean premium = rPremium.isSelected();
         boolean third = rThird.isSelected();
         Platform.runLater(() -> {
@@ -1290,7 +1275,7 @@ public final class HomePage {
         return true;
     }
 
-    /** 离线验证：输入名字新建 / 切换离线档案 */
+    
     private void doOfflineLogin() {
         TextInputDialog d = new TextInputDialog(config.getString("username"));
         d.setTitle("离线验证");
@@ -1316,7 +1301,7 @@ public final class HomePage {
     }
 
 
-    // ---------------- 启动游戏 ----------------
+    
 
     private void doLaunch() {
         if (gameRunning) {
@@ -1340,8 +1325,8 @@ public final class HomePage {
         launchBtn.setDisable(true);
         stopRequested = false;
 
-        // 所有可能阻塞的操作（读 JSON、探测 Java、刷新正版令牌、准备 authlib）
-        // 都放到后台线程，点击「启动游戏」后界面不会卡住。
+        
+        
         final java.nio.file.Path mcDir = currentMcDir();
         final AccountManager.Account accSnap = account;
         final AccountManager.Session premSnap = premiumSession;
@@ -1350,7 +1335,7 @@ public final class HomePage {
 
         CompletableFuture.runAsync(() -> {
             try {
-                // ---- 选 Java ----
+                
                 int required = 17;
                 try {
                     com.fasterxml.jackson.databind.JsonNode vjson =
@@ -1386,7 +1371,7 @@ public final class HomePage {
                 opt.accessToken = accSnap != null && accSnap.isPremium()
                         ? accSnap.accessToken : "0";
 
-                // 正版：令牌可能过期，在后台线程用 toAccount 刷新
+                
                 if (premSnap != null) {
                     try {
                         AccountManager.Account fresh = AccountManager.toAccount(premSnap);
@@ -1401,7 +1386,7 @@ public final class HomePage {
                     }
                 }
 
-                // 第三方（外置）登录：注入 authlib-injector
+                
                 if (thirdSnap != null && thirdSnap.username != null
                         && !thirdSnap.username.isBlank()) {
                     opt.username = thirdSnap.username;
@@ -1422,7 +1407,7 @@ public final class HomePage {
                     }
                 }
 
-                // 实例级覆盖优先，没有就用全局设置
+                
                 var iopts = com.simplemc.launcher.core.InstanceMeta.options(config, mcDir, versionId);
                 String instMax = iopts.get("max_mem");
                 String instMin = iopts.get("min_mem");
@@ -1435,7 +1420,7 @@ public final class HomePage {
                             + opt.minMemMb + "MB");
                 }
 
-                // Java：实例指定了就覆盖全局挑选的结果
+                
                 String instJava = iopts.get("java");
                 if (instJava != null && !instJava.isBlank()
                         && Files.isRegularFile(Path.of(instJava))) {
@@ -1452,14 +1437,14 @@ public final class HomePage {
                 opt.windowTitle = (instTitle != null && !instTitle.isBlank())
                         ? instTitle : config.getString("window_title");
 
-                // 版本隔离：实例级覆盖 > 全局设置
+                
                 String isoSetting = iopts.getOrDefault("isolate",
                         config.getString("isolate_versions"));
                 opt.isolate = !"false".equalsIgnoreCase(isoSetting);
                 Log.info("版本隔离: " + (opt.isolate ? "开启" : "关闭")
                         + (iopts.containsKey("isolate") ? "（实例设置）" : "（全局设置）"));
 
-                // 用实例所在目录来启动（额外添加的 .minecraft 也能直接跑）
+                
                 GameLauncher launcher = mcDir.equals(Constants.MC_DIR)
                         ? gameLauncher : new GameLauncher(mcDir);
                 activeLauncher = launcher;
@@ -1473,15 +1458,15 @@ public final class HomePage {
                     window.setProgress("游戏运行中", 1.0, "");
                     window.setStatus("游戏运行中");
                 });
-                // 用户点了停止按钮：游戏被强制结束的退出码按 0 处理（不显示/不使用 code 1）
+                
                 int code = exitCodeForStop(p.waitFor());
                 final boolean stoppedByUser = stopRequested;
                 final boolean gameCrashed = !stoppedByUser && (code != 0
                         || com.simplemc.launcher.core.AiLogAnalyzer.hasRecentCrashReport(
                                 config, mcDir, launchStartMs));
                 Log.info("游戏已退出 (code " + code + ")");
-                // Java 版本过低时游戏进程会直接退出并打印 UnsupportedClassVersionError，
-                // 这不是"启动失败"异常，所以这里从游戏日志里兜一下，弹带下载按钮的窗口
+                
+                
                 final int needJava = detectJavaTooOld(code, mcDir);
                 final int exitCode = code;
                 Platform.runLater(() -> {
@@ -1508,15 +1493,15 @@ public final class HomePage {
                     window.setProgress("启动失败", 0, "0%");
                     String msg = String.valueOf(e.getMessage());
 
-                    // Java 版本不足：给一个「下载 Java N」按钮，点了就自动装
+                    
                     int need = extractNeedJava(msg);
                     if (msg.contains("该版本需要 Java") && need > 0) {
                         showJavaMissingError("无法启动", msg, need);
                         return;
                     }
 
-                    // 游戏侧报 UnsupportedClassVersionError 时也兜一下：
-                    // 从消息里解析 class file version 反推 Java 主版本
+                    
+                    
                     int fromClassVer = javaMajorFromClassVersion(msg);
                     if (msg.contains("UnsupportedClassVersionError") && fromClassVer > 0) {
                         showJavaMissingError("无法启动",
@@ -1535,13 +1520,13 @@ public final class HomePage {
 
     private void setGameRunning(boolean running) {
         gameRunning = running;
-        // 启动按钮始终显示「启动游戏」，不再变成停止按钮；运行中禁用防止重复启动
+        
         launchBtn.setText("启动游戏");
         launchBtn.setDisable(running);
         window.setGameStopVisible(running, this::stopGameFromButton);
     }
 
-    /** 停止游戏：直接停进程，不弹确认框；退出码按 0 处理 */
+    
     private void stopGameFromButton() {
         if (!gameRunning) return;
         stopRequested = true;
@@ -1557,12 +1542,12 @@ public final class HomePage {
         });
     }
 
-    /** 用户主动点了停止按钮时，把被强制结束的退出码统一视为 0 */
+    
     private int exitCodeForStop(int rawCode) {
         return stopRequested ? 0 : rawCode;
     }
 
-    /** 错误日志分析：本地规则分析始终可用；配置了 AI 时会在同一窗口补充 AI 分析 */
+    
     private void maybeAutoAnalyze(java.nio.file.Path mcDir, String reason) {
         try {
             com.simplemc.launcher.ui.ErrorAnalysisDialog.show(window, config, mcDir, reason);
@@ -1571,18 +1556,17 @@ public final class HomePage {
         }
     }
 
-    // ---------------- 实例选择 ----------------
+    
 
-    /**
-     * 实例选择：覆盖整个启动器界面。
-     * 左侧「文件夹列表」+ 右侧「实例列表（可搜索）」，沿用本项目的蓝色主题。
-     */
+    
+
+
     private void showInstancePicker() {
         javafx.scene.layout.BorderPane overlay = new javafx.scene.layout.BorderPane();
         overlay.setStyle("-fx-background-color: " + Theme.BG + ";");
         overlay.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
-        // ---------- 顶部标题行 ----------
+        
         HBox topBar = new HBox(10);
         topBar.setAlignment(Pos.CENTER_LEFT);
         topBar.setPadding(new Insets(14, 16, 10, 16));
@@ -1597,7 +1581,7 @@ public final class HomePage {
         topBar.getChildren().addAll(back, title);
         overlay.setTop(topBar);
 
-        // ---------- 左侧：文件夹列表 ----------
+        
         VBox leftBox = new VBox(6);
         leftBox.setPadding(new Insets(0, 12, 12, 16));
         leftBox.setPrefWidth(230);
@@ -1608,11 +1592,11 @@ public final class HomePage {
         folderTitle.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         leftBox.getChildren().add(folderTitle);
 
-        // 文件夹项放在一个可重建的容器里（添加/移除文件夹后要刷新）
+        
         VBox folderItems = new VBox(4);
         leftBox.getChildren().add(folderItems);
 
-        // 添加或导入
+        
         Label addTitle = new Label("添加或导入");
         addTitle.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED
                 + "; -fx-padding: 8 0 0 0;");
@@ -1635,14 +1619,14 @@ public final class HomePage {
         importPack.setOnAction(e -> {
             window.closeOverlay();
             window.switchTo("下载");
-            // 切到整合包分类
+            
             window.setStatus("已跳转到整合包页面，可拖入文件或点导入");
         });
 
         leftBox.getChildren().addAll(addFolder, importPack);
         overlay.setLeft(leftBox);
 
-        // ---------- 右侧：实例列表 ----------
+        
         VBox rightBox = new VBox(8);
         rightBox.setPadding(new Insets(0, 16, 12, 0));
 
@@ -1661,33 +1645,30 @@ public final class HomePage {
         rightBox.getChildren().addAll(search, scroll);
         overlay.setCenter(rightBox);
 
-        // 初始选中：当前实例所在目录；没有就选主目录
+        
         if (pickerFolder == null || !Files.isDirectory(pickerFolder)) {
             pickerFolder = currentMcDir();
         }
 
-        // 左侧文件夹切换 + 右侧只显示该文件夹里的版本
+        
         renderFolderList(folderItems, listBox, search);
-        // 刚打开时要先渲染当前文件夹的版本列表，否则右侧是空的
-        // （以前只有点文件夹/搜索框有变化时才渲染）
+        
+        
         renderFolderVersions(listBox, "");
 
-        // 搜索框一改就重渲染（数据源是当前文件夹）
+        
         search.textProperty().addListener((obs, was, now) ->
                 renderFolderVersions(listBox, now == null ? "" : now.trim().toLowerCase()));
 
         window.showOverlay(overlay);
     }
 
-    /** 实例选择里当前选中的文件夹 */
+    
     private java.nio.file.Path pickerFolder;
 
-    /**
-     * 渲染左侧文件夹列表。
-     *
-     * <p>主目录固定在第一个，后面是用户添加的目录。
-     * 点哪个，右侧就只列那个文件夹 {@code versions/} 里的版本。</p>
-     */
+    
+
+
     private void renderFolderList(VBox folderItems, VBox listBox, TextField search) {
         folderItems.getChildren().clear();
 
@@ -1712,7 +1693,7 @@ public final class HomePage {
             HBox titleRow = new HBox(4);
             titleRow.setAlignment(Pos.CENTER_LEFT);
 
-            // 名字：主目录叫「当前文件夹」，其它用目录名
+            
             String name = isMain ? "当前文件夹" : dir.getFileName().toString();
             Label nameLbl = new Label(name);
             nameLbl.setStyle("-fx-font-size: 12.5px; -fx-font-weight: bold; -fx-text-fill: "
@@ -1722,7 +1703,7 @@ public final class HomePage {
 
             titleRow.getChildren().add(nameLbl);
 
-            // 额外目录给个「移除」按钮（只从列表移除，不删文件）
+            
             if (!isMain) {
                 Label remove = new Label("✕");
                 remove.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED
@@ -1745,7 +1726,7 @@ public final class HomePage {
 
             item.getChildren().addAll(titleRow, sub, path);
 
-            // 当前正在用的实例所在的目录，加个标记
+            
             if (hasCurrent && !selected) {
                 Label using = new Label("使用中");
                 using.setStyle("-fx-font-size: 10px; -fx-text-fill: white;"
@@ -1765,7 +1746,7 @@ public final class HomePage {
         }
     }
 
-    /** 从列表里移除一个额外目录（不动文件） */
+    
     private void removeFolderFromList(java.nio.file.Path dir) {
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
         confirm.setTitle("移除文件夹");
@@ -1785,7 +1766,7 @@ public final class HomePage {
         });
     }
 
-    /** 只渲染当前选中文件夹里的版本 */
+    
     private void renderFolderVersions(VBox listBox, String keyword) {
         java.nio.file.Path dir = pickerFolder != null ? pickerFolder : Constants.MC_DIR;
         CompletableFuture.runAsync(() -> {
@@ -1803,7 +1784,7 @@ public final class HomePage {
                 }
                 entries.add(new InstanceEntry(dir, id, display, base));
             }
-            // 应用用户自定义的显示名（记在启动器配置里，不改版本 JSON）
+            
             List<InstanceEntry> withNames = new ArrayList<>();
             for (InstanceEntry e : entries) {
                 String custom = com.simplemc.launcher.core.InstanceMeta
@@ -1827,25 +1808,22 @@ public final class HomePage {
         });
     }
 
-    /**
-     * 打开某个实例自己的设置页（覆盖在内容区上，不跳全局设置）。
-     *
-     * <p>之前这里直接 switchTo("设置")，用户点「实例设置」却跳到启动器
-     * 全局设置里，找不到和这个实例相关的任何东西。</p>
-     */
+    
+
+
     private void openInstanceSettings(java.nio.file.Path dir, String id,
                                       String base, String display) {
         InstanceSettingsPage page = new InstanceSettingsPage(
                 window, config, dir, id, base, detectLoaderType(dir, id),
                 () -> {
-                    // 改名 / 收藏 / 删除之后刷新实例列表和启动页标签
+                    
                     refreshVersionLabel();
                     showInstancePicker();
                 });
         window.showOverlay(page.build());
     }
 
-    /** 从版本 ID 和 JSON 里推断加载器类型 */
+    
     private static String detectLoaderType(java.nio.file.Path dir, String id) {
         String low = id.toLowerCase();
         if (low.startsWith("neoforge") || low.contains("neoforge")) return "NeoForge";
@@ -1869,11 +1847,11 @@ public final class HomePage {
         return "";
     }
 
-    /** 一条实例记录：来自哪个目录、版本 ID、显示名、基础版本 */
+    
     private record InstanceEntry(java.nio.file.Path dir, String id,
                                  String display, String base) {}
 
-    /** 渲染实例列表（带搜索过滤） */
+    
     private void renderInstanceList(VBox listBox, List<InstanceEntry> entries, String keyword) {
         listBox.getChildren().clear();
         String current = config.getString("current_version");
@@ -1920,7 +1898,7 @@ public final class HomePage {
                     + Theme.PRIMARY + ";" + baseStyle;
             item.setStyle(selected ? selStyle : normalStyle);
 
-            // 左侧：名称 + 副标题
+            
             VBox info = new VBox(2);
             HBox.setHgrow(info, Priority.ALWAYS);
             info.setMinWidth(0);
@@ -1930,7 +1908,7 @@ public final class HomePage {
 
             StringBuilder sub = new StringBuilder(base);
             if (!id.equals(display)) sub.append("  ·  ").append(id);
-            // 额外目录的实例标注来源，避免和主目录同名版本混淆
+            
             if (!fromMain) {
                 sub.append("  ·  ").append(e.dir().getFileName());
             }
@@ -1939,11 +1917,11 @@ public final class HomePage {
                     + (fromMain ? Theme.TEXT_MUTED : Theme.PRIMARY) + ";");
             info.getChildren().addAll(nameLbl, subLbl);
 
-            // 右侧：操作按钮
+            
             HBox actions = new HBox(4);
             actions.setAlignment(Pos.CENTER_RIGHT);
 
-            // 收藏：直接点星标切换，不必进设置页
+            
             boolean faved = com.simplemc.launcher.core.InstanceMeta
                     .isFavorite(config, e.dir(), id);
             Button fav = iconButton(faved ? "★" : "♡", faved ? "取消收藏" : "收藏");
@@ -1967,7 +1945,7 @@ public final class HomePage {
             Button del = iconButton("🗑", "删除实例");
             del.setOnAction(ev -> deleteInstance(e.dir(), id, display));
 
-            // 实例设置：打开这个实例自己的设置页（不是启动器全局设置）
+            
             Button cfg = iconButton("⚙", "实例设置");
             cfg.setOnAction(ev -> openInstanceSettings(e.dir(), id, base, display));
 
@@ -1975,14 +1953,14 @@ public final class HomePage {
 
             item.getChildren().addAll(info, actions);
 
-            // 点击整行切换实例（同时记住它属于哪个目录）
+            
             item.setOnMouseClicked(ev -> {
                 config.set("current_version", id);
                 config.set("current_mc_dir", e.dir().toAbsolutePath().toString());
                 config.save();
                 refreshVersionLabel();
                 Log.info("已选择实例: " + id + " (" + display + ") @ " + e.dir());
-                // 选完就回到启动页，不再停在实例选择界面
+                
                 window.closeOverlay();
                 window.switchTo("启动");
             });
@@ -1991,7 +1969,7 @@ public final class HomePage {
         }
     }
 
-    /** 小图标按钮 */
+    
     private Button iconButton(String icon, String tooltip) {
         Button b = new Button(icon);
         b.setStyle("-fx-background-color: transparent; -fx-font-size: 13px;"
@@ -2001,19 +1979,9 @@ public final class HomePage {
         return b;
     }
 
-    /**
-     * 添加已有实例文件夹。
-     *
-     * <p>用户可能已经有别的 .minecraft（原版启动器、其它启动器、备份），
-     * 这里让他直接指过去，把那个目录下的 {@code versions/} 合并到实例列表，
-     * 不用把文件搬过来。</p>
-     *
-     * <p>选目录时两种都接受：</p>
-     * <ul>
-     *   <li>直接选 {@code .minecraft} 目录（里面有 versions/）</li>
-     *   <li>选其父目录也能识别（会自动往下找一层 .minecraft）</li>
-     * </ul>
-     */
+    
+
+
     private void addExistingInstanceFolder() {
         javafx.stage.DirectoryChooser dc = new javafx.stage.DirectoryChooser();
         dc.setTitle("选择包含 versions 文件夹的 .minecraft 目录");
@@ -2035,7 +2003,7 @@ public final class HomePage {
             return;
         }
 
-        // 已经是主目录就没必要重复添加
+        
         if (dir.toAbsolutePath().normalize()
                 .equals(Constants.MC_DIR.toAbsolutePath().normalize())) {
             showInfo("这就是当前正在使用的 .minecraft 目录，已经在列表里了。");
@@ -2056,28 +2024,24 @@ public final class HomePage {
                 + "\n\n识别到 " + found.size() + " 个版本：\n  "
                 + String.join("\n  ", found));
 
-        // 立刻刷新实例选择界面
+        
         showInstancePicker();
     }
 
-    /**
-     * 从用户选的目录里找出真正的 .minecraft。
-     *
-     * <p>选中的可能就是 .minecraft；也可能选的是它的父目录（比如
-     * {@code E:\Games\.minecraft} 点成了 {@code E:\Games}）。
-     * 这里按「自身 → 自身/.minecraft → 子目录里任一带 versions 的」顺序找。</p>
-     */
+    
+
+
     private static java.nio.file.Path resolveMinecraftDir(java.nio.file.Path picked) {
         if (picked == null) return null;
 
-        // 1. 自己就是 .minecraft（有 versions 且里面有版本）
+        
         if (!versionsIn(picked).isEmpty()) return picked;
 
-        // 2. 自己下面的一层 .minecraft
+        
         java.nio.file.Path nested = picked.resolve(".minecraft");
         if (!versionsIn(nested).isEmpty()) return nested;
 
-        // 3. 任意一层子目录里带 versions 的（比如 MCBBS 整合包实例目录）
+        
         try (var s = Files.list(picked)) {
             var hit = s.filter(Files::isDirectory)
                     .filter(p -> !versionsIn(p).isEmpty())
@@ -2088,7 +2052,7 @@ public final class HomePage {
         return null;
     }
 
-    /** 删除实例（可指定所在目录） */
+    
     private void deleteInstance(java.nio.file.Path mcDir, String id, String display) {
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
         confirm.setTitle("删除实例");
@@ -2112,7 +2076,7 @@ public final class HomePage {
                     }
                     Platform.runLater(() -> {
                         Log.info("已删除实例: " + id + " @ " + mcDir);
-                        // 删掉的正好是当前选中项时，清空选择并回到主目录
+                        
                         if (id.equals(config.getString("current_version"))
                                 && mcDir.equals(currentMcDir())) {
                             config.set("current_version", "");
@@ -2142,13 +2106,9 @@ public final class HomePage {
         try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
     }
 
-    /**
-     * 选一个 Java：用户在设置里手动指定的优先，否则自动挑。
-     *
-     * <p>之前设置页的下拉框只是摆设 —— 选了不保存，启动时也不用，
-     * 用户指定的 Java 完全没生效。现在优先用配置里的 {@code java_path}，
-     * 只有它不存在、跑不起来、或主版本低于要求时才回退到自动挑选。</p>
-     */
+    
+
+
     private JavaManager.JavaInfo pickUserJava(List<JavaManager.JavaInfo> all, int required) {
         String saved = config.getString("java_path");
         if (saved != null && !saved.isBlank()) {
@@ -2177,9 +2137,9 @@ public final class HomePage {
         return JavaManager.pickBest(all, required);
     }
 
-    /**
-     * 从「该版本需要 Java 25，当前选的是 Java 21」里取出 25。
-     */
+    
+
+
     private static int extractNeedJava(String msg) {        try {
             var m = java.util.regex.Pattern
                     .compile("该版本需要 Java\\s*(\\d+)").matcher(msg);
@@ -2188,16 +2148,12 @@ public final class HomePage {
         return -1;
     }
 
-    /**
-     * 从 {@code class file version 69.0} 反推 Java 主版本。
-     *
-     * <p>Class 文件版本 = Java 主版本 + 44（Java 21 → 65，Java 25 → 69）。</p>
-     */
-    /**
-     * 游戏因 Java 版本过低退出时，从游戏日志里找出需要的 Java 主版本。
-     *
-     * @return Java 主版本；不是这个原因返回 -1
-     */
+    
+
+
+    
+
+
     private static int detectJavaTooOld(int exitCode, Path mcDir) {
         if (exitCode == 0) return -1;
         Path log = mcDir.resolve("logs").resolve("launcher-latest.log");
@@ -2242,12 +2198,9 @@ public final class HomePage {
         });
     }
 
-    /**
-     * 错误提示 + 「下载 Java N」按钮。
-     *
-     * <p>Java 版本不足时用的是这个：用户在弹窗里直接点按钮就能装，
-     * 不用自己去找设置页。</p>
-     */
+    
+
+
     private void showJavaMissingError(String title, String msg, int javaMajor) {
         Platform.runLater(() -> {
             Alert a = new Alert(Alert.AlertType.ERROR);
@@ -2270,9 +2223,9 @@ public final class HomePage {
         });
     }
 
-    /**
-     * 下载安装指定 Java 版本，并尽量加入 PATH。
-     */
+    
+
+
     private void downloadJava(int major) {
         final DownloadTaskManager.Task task =
                 DownloadTaskManager.start("下载 Java " + major);
@@ -2294,7 +2247,7 @@ public final class HomePage {
                             "下载 Java " + major, f, String.format("%.0f%%", f * 100)));
                 });
 
-                // 加入 PATH（用户级，永久生效）
+                
                 boolean pathOk = JavaManager.addToUserPath(javaBin.getParent());
 
                 com.simplemc.launcher.util.Log.info("Java " + major + " 已安装: " + javaBin);

@@ -20,12 +20,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * 内网穿透页：OpenFRP / ME Frp / MSL Frp 的隧道管理。
- *
- * <p>本页做的是「面板」的事：查看账号、隧道、节点，创建和删除隧道。
- * 真正的转发需要 frpc，本页只负责把连接地址给你。</p>
- */
+
 public final class TunnelPage {
 
     private final MainWindow window;
@@ -41,7 +36,7 @@ public final class TunnelPage {
     private HBox addressRow;
     private String addressKey = "";
     private List<TunnelApi.Tunnel> lastTunnels = List.of();
-    /** 已启动隧道的连接地址缓存（列表接口不返回地址时用配置里的 serverAddr/remotePort） */
+    
     private final Map<String, String> runningAddresses = new ConcurrentHashMap<>();
     private ComboBox<TunnelApi.Provider> providerCombo;
     private TextField tokenField;
@@ -67,7 +62,7 @@ public final class TunnelPage {
         VBox page = new VBox(10);
         page.setPadding(new Insets(14));
 
-        // ---------- 服务商 + 凭证 ----------
+        
         HBox providerRow = new HBox(8);
         providerRow.setAlignment(Pos.CENTER_LEFT);
         providerRow.getChildren().add(new Label("服务商:"));
@@ -105,7 +100,7 @@ public final class TunnelPage {
         statusLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         page.getChildren().add(statusLabel);
 
-        // 连接地址卡片：隧道启动后显示，带复制按钮
+        
         addressRow = new HBox(8);
         addressRow.setAlignment(Pos.CENTER_LEFT);
         addressRow.setPadding(new Insets(8, 10, 8, 10));
@@ -133,7 +128,7 @@ public final class TunnelPage {
         addressRow.setManaged(false);
         page.getChildren().add(addressRow);
 
-        // ---------- 创建隧道 ----------
+        
         HBox createRow = new HBox(8);
         createRow.setAlignment(Pos.CENTER_LEFT);
         createRow.getChildren().add(new Label("节点:"));
@@ -161,7 +156,7 @@ public final class TunnelPage {
         createRow.getChildren().add(createBtn);
         page.getChildren().add(createRow);
 
-        // ---------- 隧道列表 ----------
+        
         ScrollPane scroll = new ScrollPane();
         scroll.setFitToWidth(true);
         scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
@@ -171,7 +166,7 @@ public final class TunnelPage {
         VBox.setVgrow(scroll, Priority.ALWAYS);
         page.getChildren().add(scroll);
 
-        // frpc 运行日志
+        
         logArea.setEditable(false);
         logArea.setWrapText(false);
         logArea.setPrefHeight(110);
@@ -188,19 +183,13 @@ public final class TunnelPage {
             if (!lastTunnels.isEmpty()) renderTunnels(lastTunnels);
         });
         page.getChildren().addAll(logArea, stopAll);
-        Label hint = new Label("提示：创建隧道只改面板配置；实际转发需要 frpc，"
-                + "这里会给出连接地址和端口。");
-        hint.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        hint.setWrapText(true);
-        page.getChildren().add(hint);
-
         creditLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         page.getChildren().add(creditLabel);
         updateCredit();
 
         root.setCenter(page);
 
-        // 服务商切换时调整输入控件
+        
         providerCombo.valueProperty().addListener((o, a, b) -> {
             boolean openfrp = b == TunnelApi.Provider.OPENFRP;
             userField.setVisible(openfrp);
@@ -223,7 +212,7 @@ public final class TunnelPage {
         tokenField.setText(config.getString(tokenKey(providerCombo.getValue())));
     }
 
-    /** 按服务商显示 API 署名（各家的使用条款都要求标注） */
+    
     private void updateCredit() {
         TunnelApi.Provider p = providerCombo.getValue();
         if (p == null) return;
@@ -251,7 +240,7 @@ public final class TunnelPage {
                 + (error ? Theme.DANGER : Theme.TEXT_MUTED) + ";");
     }
 
-    // ---------------- 登录 ----------------
+    
 
     private void doLogin() {
         String u = userField.getText() == null ? "" : userField.getText().trim();
@@ -276,7 +265,7 @@ public final class TunnelPage {
         });
     }
 
-    // ---------------- 加载 ----------------
+    
 
     private void doLoad() {
         TunnelApi.Provider p = providerCombo.getValue();
@@ -383,11 +372,11 @@ public final class TunnelPage {
             row.getChildren().add(0, start);
             tunnelListBox.getChildren().add(row);
         }
-        // 刷新正在运行隧道的连接地址卡片
+        
         updateRunningAddress(tunnels);
     }
 
-    /** 从隧道信息 / 节点信息解析公开连接地址 */
+    
     private static String tunnelAddress(TunnelApi.Tunnel t, List<TunnelApi.Node> nodes) {
         if (t == null) return "";
         String addr = t.connectAddress == null ? "" : t.connectAddress.trim();
@@ -445,7 +434,7 @@ public final class TunnelPage {
         addressRow.setManaged(false);
     }
 
-    /** 优先用隧道/节点信息；取不到时用启动时从 frpc 配置解析出的地址 */
+    
     private String resolvedAddress(TunnelApi.Tunnel t, List<TunnelApi.Node> nodes, String key) {
         String a = tunnelAddress(t, nodes);
         if (a.isBlank() && key != null) {
@@ -454,13 +443,9 @@ public final class TunnelPage {
         return a;
     }
 
-    /**
-     * 从 frpc 配置里解析连接地址。
-     *
-     * <p>ME Frp / MSL 的列表接口对 TCP 隧道经常不返回 connectAddress，
-     * 但 frpc 配置里的 serverAddr + remotePort 就是实际连接地址；
-     * HTTP/HTTPS 则尝试 customDomains / domain。</p>
-     */
+    
+
+
     private static String addressFromFrpcConfig(String cfg, TunnelApi.Tunnel t) {
         if (cfg == null || cfg.isBlank()) return "";
         String server = firstRegex(cfg,
@@ -486,7 +471,7 @@ public final class TunnelPage {
             if (!server.isBlank() && port > 0) return server + ":" + port;
             return "";
         }
-        // HTTP / HTTPS：customDomains = ["a.com"] 或 domain = "a.com"
+        
         String list = firstRegex(cfg, "(?is)custom_?domains\\s*=\\s*\\[([^\\]]*)\\]");
         if (list != null) {
             java.util.regex.Matcher qm = java.util.regex.Pattern
@@ -547,7 +532,7 @@ public final class TunnelPage {
         logArea.appendText(line + "\n");
     }
 
-    /** 真正启动 frpc */
+    
     private void doStart(TunnelApi.Tunnel t) {
         TunnelApi.Provider p = providerCombo.getValue();
         String tok = token();

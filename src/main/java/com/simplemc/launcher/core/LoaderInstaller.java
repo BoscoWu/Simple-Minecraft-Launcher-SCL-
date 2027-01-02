@@ -18,9 +18,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/**
- * 模组加载器安装：Fabric / Quilt / Forge / NeoForge / OptiFine。
- */
+
 public final class LoaderInstaller {
 
     public enum Loader {
@@ -41,20 +39,18 @@ public final class LoaderInstaller {
         this.mcDir = mcDir;
     }
 
-    // ---------------- Fabric / Quilt ----------------
+    
 
     public record LoaderVersion(String version, boolean stable) {}
 
-    /** 列出某个加载器的可用版本 */
+    
     public List<LoaderVersion> listLoaderVersions(Loader loader) throws Exception {
         return listLoaderVersions(loader, null);
     }
 
-    /**
-     * 列出某个加载器的可用版本（可按 Minecraft 版本过滤）。
-     *
-     * @param mcVersion 仅对 Forge / NeoForge 有意义；为 null 时返回全部
-     */
+    
+
+
     public List<LoaderVersion> listLoaderVersions(Loader loader, String mcVersion)
             throws Exception {
         return switch (loader) {
@@ -83,16 +79,13 @@ public final class LoaderInstaller {
         return out;
     }
 
-    /**
-     * 列出 Forge 版本。
-     *
-     * <p>用官方 promotions 接口拿 recommended/latest，
-     * 再用 maven-metadata.xml 列出全部版本。</p>
-     */
+    
+
+
     public List<LoaderVersion> listForgeVersions(String mcVersion) {
         List<LoaderVersion> out = new ArrayList<>();
         try {
-            // 1. 先从 promotions 拿推荐版和最新版
+            
             String recommended = null, latest = null;
             try {
                 JsonNode promos = Http.fetchJson(
@@ -106,7 +99,7 @@ public final class LoaderInstaller {
                 Log.warn("Forge promotions 获取失败: " + e.getMessage());
             }
 
-            // 2. 从 maven-metadata 列出全部版本
+            
             String xml = new String(Http.get(
                     "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
                     java.time.Duration.ofSeconds(20)).body(),
@@ -115,14 +108,14 @@ public final class LoaderInstaller {
             List<String> all = new ArrayList<>();
             while (m.find()) all.add(m.group(1).trim());
 
-            // 3. 过滤出该 Minecraft 版本对应的（格式：<mc>-<forge>）
+            
             for (String full : all) {
                 if (mcVersion != null && !full.startsWith(mcVersion + "-")) continue;
                 String fv = mcVersion != null ? full.substring(mcVersion.length() + 1) : full;
                 boolean stable = fv.equals(recommended) || fv.equals(latest);
                 out.add(new LoaderVersion(fv, stable));
             }
-            // 最新在前（maven 元数据一般已按顺序，这里再倒序一次保证）
+            
             java.util.Collections.reverse(out);
         } catch (Exception e) {
             Log.warn("Forge 版本列表获取失败: " + e.getMessage());
@@ -130,10 +123,10 @@ public final class LoaderInstaller {
         return out;
     }
 
-    /** 列出 NeoForge 版本 */
+    
     public List<LoaderVersion> listNeoForgeVersions(String mcVersion) {
         List<LoaderVersion> out = new ArrayList<>();
-        // 优先 ForgeCDN 备用域名（官方 maven.neoforged.net 国内常超时）
+        
         String[] urls = {
                 VersionManager.NEOFORGE_MAVEN + "/net/neoforged/neoforge/maven-metadata.xml",
                 VersionManager.BMCLAPI_BASE
@@ -163,7 +156,7 @@ public final class LoaderInstaller {
             List<String> all = new ArrayList<>();
             while (m.find()) all.add(m.group(1).trim());
 
-            // NeoForge 版本号规则：MC 1.21.1 → 21.1.x
+            
             String prefix = null;
             if (mcVersion != null) {
                 String[] parts = mcVersion.split("\\.");
@@ -185,7 +178,7 @@ public final class LoaderInstaller {
         return out;
     }
 
-    /** 安装 Fabric / Quilt */
+    
     public String installFabricLike(Loader loader, String mcVersion, String loaderVersion,
                                     Consumer<String> stage) throws Exception {
         String base = switch (loader) {
@@ -199,11 +192,11 @@ public final class LoaderInstaller {
             default -> base;
         };
 
-        // 1. 确保原版已安装
+        
         stage.accept("检查原版 " + mcVersion);
         ensureVanilla(mcVersion, stage);
 
-        // 2. 选加载器版本
+        
         String lv = loaderVersion;
         if (lv == null || lv.isBlank() || "最新".equals(lv)) {
             List<LoaderVersion> all = listLoaderVersions(loader);
@@ -212,7 +205,7 @@ public final class LoaderInstaller {
         }
         if (lv == null) throw new IllegalStateException("找不到可用的加载器版本");
 
-        // 3. 拉取 profile JSON
+        
         stage.accept("获取 " + loader.display + " " + lv + " 配置...");
         String profileUrl = metaBase + "/" + mcVersion + "/" + lv + "/profile/json";
         JsonNode profile = Http.fetchJson(profileUrl);
@@ -220,12 +213,12 @@ public final class LoaderInstaller {
             throw new IllegalStateException("该版本组合不存在: " + mcVersion + " + " + lv);
         }
 
-        // 4. 强制写 inheritsFrom，指向原版
+        
         ObjectNode obj = ((ObjectNode) profile).deepCopy();
         obj.put("inheritsFrom", mcVersion);
         String newId = obj.path("id").asText();
 
-        // 写入可读的显示名（如 "1.21.1 - Fabric 0.20.1"），供实例列表展示
+        
         String displayName = mcVersion + " - " + loader.display + " " + lv;
         ObjectNode meta = obj.putObject("sclModpack");
         meta.put("name", displayName);
@@ -240,7 +233,7 @@ public final class LoaderInstaller {
                 Http.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(obj),
                 StandardCharsets.UTF_8);
 
-        // 4. 下载该加载器需要但原版没有的库（Fabric 的 libraries 只有 name）
+        
         stage.accept("下载 " + loader.display + " 依赖库...");
         VanillaInstaller installer = new VanillaInstaller(mcDir);
         installer.installLibrariesOnly(obj,
@@ -254,9 +247,9 @@ public final class LoaderInstaller {
         return newId;
     }
 
-    // ---------------- Forge / NeoForge ----------------
+    
 
-    /** 安装 Forge / NeoForge（调用官方安装器） */
+    
     public String installForgeLike(Loader loader, String mcVersion, String loaderVersion,
                                    String javaBin, Consumer<String> stage) throws Exception {
         stage.accept("检查原版 " + mcVersion);
@@ -282,17 +275,17 @@ public final class LoaderInstaller {
                     + mcVersion + "-" + lv + "/forge-" + mcVersion + "-" + lv + "-installer.jar";
             expectedId = mcVersion + "-forge-" + lv;
         } else {
-            // NeoForge
+            
             if (lv == null || lv.isBlank() || "最新".equals(lv)) {
                 lv = latestNeoForgeVersion(mcVersion);
             }
-            // ForgeCDN 备用域名（官方 maven.neoforged.net 国内常连接超时）
+            
             installerUrl = VersionManager.NEOFORGE_MAVEN + "/net/neoforged/neoforge/"
                     + lv + "/neoforge-" + lv + "-installer.jar";
             expectedId = "neoforge-" + lv;
         }
 
-        // 下载安装器
+        
         stage.accept("下载 " + loader.display + " 安装器...");
         Path cache = Constants.DATA_DIR.resolve("cache");
         Files.createDirectories(cache);
@@ -300,7 +293,7 @@ public final class LoaderInstaller {
 
         List<String> installerUrls = new ArrayList<>();
         if (loader == Loader.NEOFORGE) {
-            // 首选 ForgeCDN（快），BMCLAPI 次之，官方最后兜底
+            
             installerUrls.add(VersionManager.NEOFORGE_MAVEN
                     + "/net/neoforged/neoforge/" + lv
                     + "/neoforge-" + lv + "-installer.jar");
@@ -309,22 +302,22 @@ public final class LoaderInstaller {
                     + "/neoforge-" + lv + "-installer.jar");
         }
         installerUrls.add(installerUrl);
-        // 去重（installerUrl 可能已经是第一个）
+        
         installerUrls = installerUrls.stream().distinct().collect(
                 java.util.stream.Collectors.toList());
         Downloader.download(installerUrls, installer, null, null);
 
-        // 关键：Forge / NeoForge 的安装器会检查 launcher_profiles.json，
-        // 没有就直接报 "There is no minecraft launcher profile ... you need
-        // to run the launcher first!" 然后退出。启动器从不跑官方启动器，
-        // 所以必须自己补上这个文件。
+        
+        
+        
+        
         ensureLauncherProfiles();
 
-        // 运行安装器
+        
         stage.accept("运行 " + loader.display + " 安装器（可能需要几分钟）...");
 
-        // NeoForge 安装器 jar 内部硬编码 maven.neoforged.net（国内常超时），
-        // 直接给 jar 打补丁换成 neoforged.forgecdn.net。
+        
+        
         if (loader == Loader.NEOFORGE) {
             int n = InstallerPatcher.patchToForgeCdn(installer);
             if (n > 0) {
@@ -334,7 +327,7 @@ public final class LoaderInstaller {
 
         List<String> cmdList = new ArrayList<>();
         cmdList.add(javaBin);
-        // 安装器是独立 JVM，需要显式把代理参数传进去
+        
         cmdList.addAll(ProxyUtil.jvmArgs());
         cmdList.add("-jar");
         cmdList.add(installer.toAbsolutePath().toString());
@@ -358,32 +351,28 @@ public final class LoaderInstaller {
                     + p.exitValue() + ")\n" + diagnose(installLog, loader) + tail);
         }
 
-        // 找出实际生成的版本目录
+        
         String actualId = findInstalledVersionId(expectedId);
         if (actualId == null) {
             throw new IllegalStateException(loader.display + " 安装完成但找不到版本目录，期望: "
                     + expectedId);
         }
-        // 写入可读显示名
+        
         String displayName = mcVersion + " - " + loader.display + " " + lv;
         writeDisplayName(actualId, displayName, loader, lv, mcVersion);
         stage.accept(loader.display + " 安装完成: " + displayName);
         return actualId;
     }
 
-    /**
-     * 确保 {@code launcher_profiles.json} 存在。
-     *
-     * <p>Forge / NeoForge 的官方安装器启动时会读这个文件，
-     * 缺失就拒绝安装。这里写一个最小合法结构即可，
-     * 已存在时不覆盖（保留用户原有 profile）。</p>
-     */
+    
+
+
     private void ensureLauncherProfiles() {
         try {
             Files.createDirectories(mcDir);
             Path file = mcDir.resolve("launcher_profiles.json");
             if (Files.isRegularFile(file) && Files.size(file) > 10) {
-                // 已存在，但要确认是合法 JSON（损坏过就重建）
+                
                 try {
                     Http.MAPPER.readTree(Files.readAllBytes(file));
                     return;
@@ -410,14 +399,9 @@ public final class LoaderInstaller {
         }
     }
 
-    /**
-     * 根据安装日志给出人话版失败原因。
-     *
-     * <p>NeoForge / Forge 安装器要连 maven.neoforged.net 与
-     * libraries.minecraft.net，国内网络经常连不上，
-     * 日志里只有一句 "There was an error during installation"，
-     * 对用户没有参考价值。这里识别几类典型错误并给出建议。</p>
-     */
+    
+
+
     private String diagnose(Path installLog, Loader loader) {
         String text;
         try {
@@ -454,7 +438,7 @@ public final class LoaderInstaller {
         return hint.toString();
     }
 
-    /** 往已存在的版本 JSON 里写入 sclModpack 显示信息 */
+    
     private void writeDisplayName(String versionId, String displayName,
                                   Loader loader, String loaderVersion, String mcVersion) {
         try {
@@ -480,14 +464,14 @@ public final class LoaderInstaller {
     }
 
     private String latestNeoForgeVersion(String mcVersion) throws Exception {
-        // NeoForge 版本号规则：1.21.1 -> 21.1.x
+        
         String[] parts = mcVersion.split("\\.");
         if (parts.length < 2) throw new IllegalStateException("无法解析版本 " + mcVersion);
         String prefix = parts[1];
         String minor = parts.length >= 3 ? parts[2] : "0";
         String base = prefix + "." + minor + ".";
 
-        // 优先 ForgeCDN 备用域名
+        
         String[] urls = {
                 VersionManager.NEOFORGE_MAVEN + "/net/neoforged/neoforge/maven-metadata.xml",
                 VersionManager.BMCLAPI_BASE
@@ -541,7 +525,7 @@ public final class LoaderInstaller {
     private String findInstalledVersionId(String expected) {
         Path vdir = mcDir.resolve("versions");
         if (Files.isDirectory(vdir.resolve(expected))) return expected;
-        // 模糊匹配（安装器可能生成带后缀的目录）
+        
         try (var s = Files.list(vdir)) {
             return s.filter(Files::isDirectory)
                     .map(p -> p.getFileName().toString())
@@ -562,9 +546,9 @@ public final class LoaderInstaller {
         }
     }
 
-    // ---------------- 公共 ----------------
+    
 
-    /** 确保某原版版本已安装 */
+    
     private void ensureVanilla(String mcVersion, Consumer<String> stage) throws Exception {
         Path vjson = mcDir.resolve("versions").resolve(mcVersion).resolve(mcVersion + ".json");
         if (Files.isRegularFile(vjson)) return;

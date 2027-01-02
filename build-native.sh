@@ -101,8 +101,12 @@ COMMON_ARGS=(
     --module-path "$INPUT"
     --add-modules "$ADD_MODULES"
     --java-options "-Dfile.encoding=UTF-8"
-    --java-options "-Xmx512m"
+    --java-options "-Xmx384m"
+    --java-options "-Xms64m"
     --java-options "-XX:+UseSerialGC"
+    --java-options "-XX:TieredStopAtLevel=1"
+    --java-options "-XX:MinHeapFreeRatio=10"
+    --java-options "-XX:MaxHeapFreeRatio=40"
     --vendor "BoscoWu"
     --description "极简 MC 启动器 / Simple MC Launcher"
 )

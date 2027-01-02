@@ -18,12 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * AI 错误日志分析：收集最近的启动器日志、游戏日志、崩溃报告，调用 OpenAI 兼容接口分析。
- *
- * <p>支持 DeepSeek / OpenAI / 自定义 OpenAI 兼容服务，API 密钥保存在本机
- * launcher_config.json 里；密钥只用于 Authorization 请求头，不会写进日志。</p>
- */
+
 public final class AiLogAnalyzer {
 
     public static final String KEY_ENABLED = "ai_analysis_enabled";
@@ -43,7 +38,7 @@ public final class AiLogAnalyzer {
     public static final String PROVIDER_GROQ = "Groq";
     public static final String PROVIDER_CUSTOM = "自定义（OpenAI 兼容）";
 
-    /** 设置页下拉框里的可选 AI 服务（都是 OpenAI 兼容接口） */
+    
     public static final java.util.List<String> PROVIDERS = java.util.List.of(
             PROVIDER_DEEPSEEK,
             PROVIDER_QWEN,
@@ -69,7 +64,7 @@ public final class AiLogAnalyzer {
 
     private AiLogAnalyzer() {}
 
-    // ---------------- 配置 ----------------
+    
 
     public static String provider(Config cfg) {
         String p = cfg == null ? "" : cfg.getString(KEY_PROVIDER);
@@ -109,7 +104,7 @@ public final class AiLogAnalyzer {
         };
     }
 
-    /** 实际使用的接口地址（留空时按服务商给默认值） */
+    
     public static String baseUrl(Config cfg) {
         if (cfg == null) return DEFAULT_BASE;
         String b = cfg.getString(KEY_BASE_URL);
@@ -118,7 +113,7 @@ public final class AiLogAnalyzer {
         return b.trim();
     }
 
-    /** 实际使用的模型（留空时按服务商给默认值） */
+    
     public static String model(Config cfg) {
         if (cfg == null) return DEFAULT_MODEL;
         String m = cfg.getString(KEY_MODEL);
@@ -127,7 +122,7 @@ public final class AiLogAnalyzer {
         return m.trim();
     }
 
-    /** 自动分析开关，缺省为开启（没填密钥时也不会发请求） */
+    
     public static boolean analysisEnabled(Config cfg) {
         if (cfg == null) return false;
         try {
@@ -137,21 +132,21 @@ public final class AiLogAnalyzer {
         }
     }
 
-    /** 是否已经填写了 API 密钥（接口地址 / 模型有默认值） */
+    
     public static boolean isConfigured(Config cfg) {
         if (cfg == null) return false;
         String key = cfg.getString(KEY_API_KEY);
         return key != null && !key.trim().isEmpty();
     }
 
-    /** 是否具备调用 AI 的条件：自动分析开启、有密钥、接口地址与模型都不为空 */
+    
     public static boolean aiReady(Config cfg) {
         if (cfg == null) return false;
         return analysisEnabled(cfg) && isConfigured(cfg)
                 && !baseUrl(cfg).isBlank() && !model(cfg).isBlank();
     }
 
-    /** 用已经收集好的日志文本请求 AI，避免重复读取日志文件 */
+    
     public static String analyzeWithLog(Config cfg, String logText, String reason) throws Exception {
         if (cfg == null) throw new IllegalStateException("配置为空");
         String apiKey = cfg.getString(KEY_API_KEY);
@@ -161,24 +156,22 @@ public final class AiLogAnalyzer {
         return askAi(apiKey.trim(), baseUrl(cfg), model(cfg), logText, reason);
     }
 
-    /** 把用户填的接口地址补全成 chat/completions 地址 */
+    
     public static String chatEndpoint(String baseUrl) {
         String b = baseUrl == null ? "" : baseUrl.trim();
         while (b.endsWith("/")) b = b.substring(0, b.length() - 1);
         if (b.isEmpty()) throw new IllegalArgumentException("AI 接口地址为空");
         if (b.endsWith("/chat/completions")) return b;
-        // 已经是 .../v1、.../v4 之类的版本根路径
+        
         if (b.matches(".*/v\\d+$")) return b + "/chat/completions";
         return b + "/v1/chat/completions";
     }
 
-    // ---------------- 分析入口 ----------------
+    
 
-    /**
-     * 分析错误日志，返回 AI 的中文回答。
-     *
-     * @throws Exception 网络错误 / API 密钥无效 / 返回异常等，消息可直接展示给用户
-     */
+    
+
+
     public static String analyze(Config cfg, Path mcDir, String reason) throws Exception {
         if (cfg == null) throw new IllegalStateException("配置为空");
         String apiKey = cfg.getString(KEY_API_KEY);
@@ -189,15 +182,9 @@ public final class AiLogAnalyzer {
         return askAi(apiKey.trim(), baseUrl(cfg), model(cfg), log, reason);
     }
 
-    /**
-     * 调用 OpenAI 兼容的 chat/completions 接口。
-     *
-     * @param apiKey    API 密钥
-     * @param baseUrl   接口地址
-     * @param model     模型名
-     * @param logText   日志内容
-     * @param reason    错误场景（如「游戏异常退出 (code 1)」）
-     */
+    
+
+
     public static String askAi(String apiKey, String baseUrl, String model,
                                String logText, String reason) throws Exception {
         if (apiKey == null || apiKey.isBlank()) {
@@ -287,9 +274,9 @@ public final class AiLogAnalyzer {
         return content.trim();
     }
 
-    // ---------------- 错误日志收集 ----------------
+    
 
-    /** 收集启动器日志、游戏日志、崩溃报告的末尾内容，拼成给 AI 的文本 */
+    
     public static String collectErrorLog(Config cfg, Path mcDir, String reason) {
         StringBuilder sb = new StringBuilder();
         sb.append("启动器版本: ").append(Constants.VERSION).append('\n');
@@ -313,7 +300,7 @@ public final class AiLogAnalyzer {
         return sb.toString();
     }
 
-    /** 最近一次启动之后是否产生了新的崩溃报告（用于判断退出码为 0 的崩溃） */
+    
     public static boolean hasRecentCrashReport(Config cfg, Path mcDir, long sinceMillis) {
         for (Path dir : crashReportDirs(cfg, mcDir)) {
             if (!Files.isDirectory(dir)) continue;
@@ -425,7 +412,7 @@ public final class AiLogAnalyzer {
         sb.append(tail).append('\n');
     }
 
-    /** 读取文本文件末尾最多 maxChars 个字符；文件不存在返回空串 */
+    
     public static String readTail(Path file, int maxChars) {
         if (file == null || !Files.isRegularFile(file) || maxChars <= 0) return "";
         try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "r")) {

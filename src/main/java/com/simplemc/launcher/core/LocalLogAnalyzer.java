@@ -6,13 +6,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * 不依赖 AI 的本地错误日志规则分析。
- *
- * <p>根据常见崩溃特征（Java 版本、内存、模组冲突、显卡驱动、网络、登录、
- * 文件占用/损坏等）给出可能原因、关键日志行与解决建议；不需要 API 密钥
- * 和网络。分析结果会与 AI 分析一起显示在「错误日志分析」窗口里。</p>
- */
+
 public final class LocalLogAnalyzer {
 
     private LocalLogAnalyzer() {}
@@ -35,13 +29,13 @@ public final class LocalLogAnalyzer {
             Pattern.compile("class file version (\\d+)(?:\\.(\\d+))?",
                     Pattern.CASE_INSENSITIVE);
 
-    /** 分析错误日志文本，返回中文分析报告 */
+    
     public static String analyze(String logText, String reason) {
         String log = logText == null ? "" : logText;
         String low = log.toLowerCase(Locale.ROOT);
         List<Finding> findings = new ArrayList<>();
 
-        // 1. Java 版本不匹配
+        
         Matcher cm = CLASS_FILE_VERSION.matcher(log);
         Integer classMajor = null;
         if (cm.find()) {
@@ -69,7 +63,7 @@ public final class LocalLogAnalyzer {
                     "requires java", "需要 java");
         }
 
-        // 2. JVM 参数 / 启动配置错误
+        
         rule(findings, log, "JVM 参数或 Java 启动配置错误",
                 "JVM 参数无效、内存参数超出限制、Java 路径不对，或版本核心文件缺失。",
                 "到「设置」检查 JVM 参数 / 游戏参数与内存设置，先清空 JVM 参数或把内存调小；"
@@ -79,7 +73,7 @@ public final class LocalLogAnalyzer {
                 "initial heap size set to a larger value", "could not reserve enough space for object heap",
                 "could not find or load main class", "unable to access jarfile");
 
-        // 3. 内存不足
+        
         rule(findings, log, "内存不足（OutOfMemoryError）",
                 "分配给游戏的堆内存不够，或 32 位 Java 无法使用足够内存。",
                 "在「设置 → 游戏内存」把最大内存调大（但不要超过电脑可用内存），关闭其他占内存的程序，"
@@ -87,14 +81,14 @@ public final class LocalLogAnalyzer {
                 "outofmemoryerror", "java heap space", "gc overhead limit exceeded",
                 "direct buffer memory", "metaspace");
 
-        // 3b. 系统资源 / 线程不足
+        
         rule(findings, log, "系统资源或线程不足",
                 "系统内存、线程数或文件句柄耗尽，常见于开启太多程序或游戏内存/模组过多。",
                 "关闭后台程序后重试，减少模组与并发加载，重启电脑释放资源。",
                 "unable to create native thread", "too many open files",
                 "cannot allocate memory", "pthread_create failed");
 
-        // 4. 模组冲突 / 缺少依赖 / Mixin 失败
+        
         rule(findings, log, "模组冲突、缺少依赖或 Mixin 注入失败",
                 "模组与当前 MC 版本 / 加载器不匹配、两个模组互相冲突、缺少前置模组，"
                         + "或 Mixin 注入被其他模组/优化模组影响。",
@@ -107,7 +101,7 @@ public final class LocalLogAnalyzer {
                 "incompatiblemodsetexception", "earlyloadingexception", "failed to create mod",
                 "requires mod", "mod requires");
 
-        // 5. 类/本地库缺失（NoClassDefFound / UnsatisfiedLink）
+        
         List<String> classEv = evidence(log, "noclassdeffounderror", "classnotfoundexception",
                 "nosuchmethoderror", "nosuchfielderror", "abstractmethoderror",
                 "linkageerror", "unsatisfiedlinkerror", "wrong elf class",
@@ -129,7 +123,7 @@ public final class LocalLogAnalyzer {
                     "unsatisfiedlinkerror", "wrong elf class", "incompatible architecture");
         }
 
-        // 6. 显卡驱动 / OpenGL / 原生崩溃
+        
         rule(findings, log, "显卡驱动、OpenGL 或原生层崩溃",
                 "显卡驱动不兼容、OpenGL 上下文创建失败、光影/渲染优化模组与驱动冲突，"
                         + "或 JVM 原生层崩溃（hs_err_pid）。",
@@ -140,7 +134,7 @@ public final class LocalLogAnalyzer {
                 "exception_access_violation", "hs_err_pid", "unable to initialize glfw",
                 "render thread", "amdwddmg", "nvoglv", "ati.dll");
 
-        // 7. 网络 / 下载失败
+        
         rule(findings, log, "网络或下载失败",
                 "DNS/网络连接失败、TLS/证书问题、代理设置异常，或下载源访问受限。",
                 "检查网络与系统代理；在「设置 → 下载设置」切换官方 CDN / BMCLAPI；"
@@ -150,7 +144,7 @@ public final class LocalLogAnalyzer {
                 "failed to download", "download failed", "could not resolve host",
                 "network is unreachable", "connection reset");
 
-        // 8. 登录 / 正版验证失败
+        
         rule(findings, log, "登录或正版验证失败",
                 "登录令牌过期/无效、会话服务器无法访问、系统时间不对，或第三方皮肤站配置有误。",
                 "重新登录正版/第三方账号；检查系统时间是否准确；第三方账号确认 API 地址正确；"
@@ -159,7 +153,7 @@ public final class LocalLogAnalyzer {
                 "unauthorized", "session server", "failed to verify username", "invalid credentials",
                 "authlib");
 
-        // 9. 文件被占用 / 权限不足
+        
         rule(findings, log, "文件被占用或权限不足",
                 "游戏目录文件被其他进程占用、杀毒软件拦截，或当前用户没有写入权限。",
                 "关闭重复打开的启动器/游戏进程，把游戏目录加入杀毒软件白名单；"
@@ -168,7 +162,7 @@ public final class LocalLogAnalyzer {
                 "being used by another process", "sharing violation", "cannot access the file",
                 "failed to delete", "failed to move");
 
-        // 10. 游戏 / 模组文件损坏
+        
         rule(findings, log, "游戏或模组文件损坏",
                 "jar/zip 压缩包下载不完整或磁盘文件损坏，导致读取失败。",
                 "在下载页重新下载/安装该游戏版本；重新下载报错的模组或资源包；"
@@ -177,7 +171,7 @@ public final class LocalLogAnalyzer {
                 "invalid distance too far back", "unexpected end of zlib input stream",
                 "invalid entry crc");
 
-        // 11. 服务器端口占用
+        
         rule(findings, log, "服务器端口被占用",
                 "已有服务器或其他程序占用了相同的端口。",
                 "先停止其他正在运行的服务器；在服务器配置里换一个端口（server-port），"
@@ -185,7 +179,7 @@ public final class LocalLogAnalyzer {
                 "address already in use", "failed to bind to port",
                 "perhaps a server is already running");
 
-        // 12. 缺少文件
+        
         rule(findings, log, "缺少必要的文件",
                 "版本 JSON、游戏 jar、依赖库或配置文件缺失，通常是安装不完整或被误删。",
                 "重新下载安装该版本；检查游戏目录是否被移动/删除；检查本启动器的目录修复提示。",
@@ -226,7 +220,7 @@ public final class LocalLogAnalyzer {
         return sb.toString();
     }
 
-    // ---------------- 辅助 ----------------
+    
 
     private static void rule(List<Finding> out, String log, String title, String cause,
                              String advice, String... needles) {
@@ -246,7 +240,7 @@ public final class LocalLogAnalyzer {
         return false;
     }
 
-    /** 从日志中找出最多 3 条包含关键字的行作为证据 */
+    
     private static List<String> evidence(String log, String... needles) {
         List<String> out = new ArrayList<>();
         for (String line : log.split("\n")) {

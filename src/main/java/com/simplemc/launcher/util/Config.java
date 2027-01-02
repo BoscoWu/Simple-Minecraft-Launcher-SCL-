@@ -11,10 +11,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * 启动器配置。以 JSON 形式保存到 pyLauncher/launcher_config.json。
- * 文件损坏时自动备份并用默认值重建，不会让启动器崩溃。
- */
+
 public final class Config {
 
     private final Path file;
@@ -29,19 +26,19 @@ public final class Config {
         this.file = file;
         this.data = load();
 
-        // 默认值
+        
         defaults.put("current_version", "");
         defaults.put("username", "Steve");
         defaults.put("max_mem", "2048");
         defaults.put("min_mem", "1024");
         defaults.put("mem_unit", "MB");
-        // 正版登录通道：app（Azure 应用，默认）/ personal（个人账户 MSA）
-        // Azure 注册的客户端 ID 只有 app 通道可用：MSA 的 login.live.com
-        // 会以「第一方应用不允许用户同意」为由直接拒绝。
+        
+        
+        
         defaults.put("ms_channel", "app");
-        // 界面配色：blue / green / orange / purple / pink / dark
+        
         defaults.put("theme_scheme", "blue");
-        // 自定义主色 #RRGGBB（为空则用 theme_scheme）
+        
         defaults.put("theme_primary", "");
         defaults.put("jvm_args", "");
         defaults.put("game_args", "");
@@ -76,7 +73,7 @@ public final class Config {
         return Http.MAPPER.createObjectNode();
     }
 
-    /** 备份损坏的配置并重建 */
+    
     private void repair() {
         try {
             if (Files.isRegularFile(file)) {
@@ -90,7 +87,7 @@ public final class Config {
         }
     }
 
-    // ---------------- 读取 ----------------
+    
 
     public String getString(String key) {
         JsonNode n = data.get(key);
@@ -116,7 +113,7 @@ public final class Config {
         return def instanceof Boolean b ? b : false;
     }
 
-    // ---------------- 写入 ----------------
+    
 
     public Config set(String key, Object value) {
         if (value == null) {
@@ -135,7 +132,7 @@ public final class Config {
         return this;
     }
 
-    /** 保存到磁盘（原子写入，避免写一半损坏） */
+    
     public synchronized void save() {
         try {
             Files.createDirectories(file.getParent());

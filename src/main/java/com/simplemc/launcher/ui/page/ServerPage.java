@@ -24,9 +24,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * 服务器页：安装服务端、启动、控制台、EULA、删除。
- */
+
 public final class ServerPage {
 
     private final MainWindow window;
@@ -58,7 +56,7 @@ public final class ServerPage {
         VBox page = new VBox(10);
         page.setPadding(new Insets(14));
 
-        // ---------- 安装行 ----------
+        
         HBox installRow = new HBox(8);
         installRow.setAlignment(Pos.CENTER_LEFT);
 
@@ -95,7 +93,7 @@ public final class ServerPage {
 
         page.getChildren().add(installRow);
 
-        // ---------- 服务器列表 ----------
+        
         ScrollPane listScroll = new ScrollPane();
         listScroll.setFitToWidth(true);
         listScroll.setPrefHeight(120);
@@ -109,11 +107,11 @@ public final class ServerPage {
 
         root.setCenter(page);
 
-        // 类型变化时从 MSL 拉取可用 MC 版本
+        
         typeCombo.valueProperty().addListener((o, oldV, newV) -> loadVersions(newV));
         loadVersions(typeCombo.getValue());
 
-        // MSL 使用规范要求：界面注明「本服务由MSL开服器提供」并带上 Logo 和官网
+        
         HBox credit = new HBox(6);
         credit.setAlignment(Pos.CENTER_LEFT);
         try {
@@ -140,7 +138,7 @@ public final class ServerPage {
         refreshServerList();
     }
 
-    /** 从 MSL 镜像拉取该服务端支持的 MC 版本列表 */
+    
     private void loadVersions(String type) {
         if (type == null || type.isBlank()) return;
         versionCombo.getItems().clear();
@@ -162,7 +160,7 @@ public final class ServerPage {
         });
     }
 
-    // ---------------- 列表 ----------------
+    
 
     public void refreshServerList() {
         serverListBox.getChildren().clear();
@@ -206,15 +204,15 @@ public final class ServerPage {
         }
     }
 
-    // ---------------- server.properties ----------------
+    
 
-    /** 打开服务器设置（整页覆盖，左侧分类） */
+    
     private void openServerSettings(String serverId) {
         window.showOverlay(new ServerSettingsPage(window, config, serverManager, serverId,
                 this::startServer, this::stopServer).root());
     }
 
-    // ---------------- 安装 ----------------
+    
 
     private void doInstall() {
         String type = typeCombo.getValue();
@@ -264,12 +262,12 @@ public final class ServerPage {
         });
     }
 
-    // ---------------- 启动 ----------------
+    
 
     public void startServer(String serverId) {
         Path dir = serverManager.serverDir(serverId);
 
-        // 检查 EULA
+        
         if (!ServerManager.eulaAccepted(dir)) {
             Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
             confirm.setTitle("同意 Minecraft EULA");
@@ -296,7 +294,7 @@ public final class ServerPage {
 
         CompletableFuture.runAsync(() -> {
             try {
-                // Java 探测要启动 java 进程，放到后台线程，避免点「启动」时卡住界面
+                
                 String javaBin = "java";
                 try {
                     List<JavaManager.JavaInfo> javas = JavaManager.detectAll();
@@ -319,7 +317,7 @@ public final class ServerPage {
         });
     }
 
-    /** 停止当前运行的服务器（仪表盘 / 日志页也会调用） */
+    
     public void stopServer() {
         window.setStatus("正在停止服务器...");
         CompletableFuture.runAsync(() -> {
@@ -332,10 +330,10 @@ public final class ServerPage {
         });
     }
 
-    // ---------------- 删除 ----------------
+    
 
     private void deleteServer(String serverId) {
-        // 统计目录大小可能要遍历整个世界存档，放后台算，避免点击后卡住
+        
         CompletableFuture.runAsync(() -> {
             long size = serverManager.serverSize(serverId);
             Platform.runLater(() -> confirmDeleteServer(serverId, size));

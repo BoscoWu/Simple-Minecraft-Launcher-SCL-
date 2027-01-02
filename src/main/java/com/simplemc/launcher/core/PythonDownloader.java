@@ -16,61 +16,38 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/**
- * 下载器：委托给 Python（minecraft-launcher-lib）执行。
- *
- * <p><b>为什么改成 Python</b>：</p>
- * <ul>
- *   <li>minecraft-launcher-lib 已经处理好原版安装的全部细节
- *       （资源索引、natives 解压、libraries、Java 运行时）</li>
- *   <li>线程池并发下载比原来快：实测 1.20.1 全量 135 秒 / 5.9 MB/s</li>
- *   <li>下载跑在独立进程，启动器本身的内存不涨</li>
- * </ul>
- *
- * <p>通信协议是「流式 JSON 行」：Python 每完成一步就往 stdout 写一行
- * JSON，这里实时读出来转成进度回调。</p>
- */
+
 public final class PythonDownloader {
 
     private PythonDownloader() {}
 
-    /** 进度回调：消息 + 当前/总数（总数为 0 表示不确定） */
+    
     public interface Progress {
         void onProgress(String message, long current, long total);
     }
 
     private static volatile Path scriptPath;
 
-    // ---------------- 进度日志（节流） ----------------
+    
 
-    /** 上次写日志的阶段名 */
+    
     private static String lastLogStage = "";
-    /** 上次写日志时的进度百分比 */
+    
     private static int lastLogPercent = -100;
-    /** 上次写日志的时间戳 */
+    
     private static long lastLogAt = 0;
-    /** 累计写过的进度条数（用于结束统计） */
+    
     private static int progressLogged = 0;
-    /** 本次下载开始时间 */
+    
     private static long downloadStart = 0;
 
-    /**
-     * 把下载进度写进日志。
-     *
-     * <p>一次安装会产生几千条进度事件（每个文件一条），全写会撑爆日志。
-     * 所以节流：</p>
-     * <ul>
-     *   <li>阶段变了（比如从「下载库」变成「下载资源」）→ 一定写</li>
-     *   <li>进度增长 ≥ 5% → 写</li>
-     *   <li>距上次写 ≥ 15 秒 → 写</li>
-     * </ul>
-     *
-     * <p>这样日志里能看到完整脉络，又不会变成几万行。</p>
-     */
+    
+
+
     private static synchronized void logProgress(String msg, long cur, long total) {
         if (msg == null || msg.isBlank()) return;
 
-        // 把消息里的文件哈希/长名字精简一下，日志更好读
+        
         String stage = normalizeStage(msg);
         long now = System.currentTimeMillis();
         int percent = total > 0 ? (int) (cur * 100 / total) : -1;
@@ -100,20 +77,17 @@ public final class PythonDownloader {
         Log.info(sb.toString());
     }
 
-    /**
-     * 把进度消息归成「阶段名」。
-     *
-     * <p>库给的原始消息形如 {@code Download 30f55a89...}（每个文件都不同），
-     * 直接当日志阶段会让节流失效，所以去掉后面的具体名字。</p>
-     */
+    
+
+
     private static String normalizeStage(String msg) {
         String s = msg.trim();
-        // "Download xxx" / "Download Assets" 等都归为「下载文件」类
+        
         if (s.startsWith("Download ")) {
             String rest = s.substring("Download ".length()).trim();
-            // 纯哈希（40 位十六进制）→ 资源文件
+            
             if (rest.matches("^[0-9a-fA-F]{32,}$")) return "下载资源文件";
-            // 带 .jar / .json 等 → 具体文件名，保留扩展名归类
+            
             if (rest.contains("Assets")) return "下载资源索引";
             if (rest.contains("Libraries")) return "下载依赖库";
             return "下载 " + abbreviate(rest, 40);
@@ -129,7 +103,7 @@ public final class PythonDownloader {
         return s.length() <= max ? s : s.substring(0, max) + "...";
     }
 
-    /** 每次下载开始时重置节流状态 */
+    
     private static synchronized void resetLogState() {
         lastLogStage = "";
         lastLogPercent = -100;
@@ -138,9 +112,9 @@ public final class PythonDownloader {
         downloadStart = System.currentTimeMillis();
     }
 
-    /**
-     * 确保脚本已释放到磁盘。
-     */
+    
+
+
     private static Path ensureScript() throws Exception {
         Path p = scriptPath;
         if (p != null && Files.isRegularFile(p)) return p;
@@ -162,7 +136,7 @@ public final class PythonDownloader {
         }
     }
 
-    /** Python 是否可用于下载（需要 minecraft-launcher-lib） */
+    
     public static boolean isAvailable() {
         if (!PyBridge.isAvailable()) return false;
         return PyBridge.call("{\"action\":\"check_mll\"}") != null
@@ -171,7 +145,7 @@ public final class PythonDownloader {
 
     private static volatile Boolean mllOk;
 
-    /** 检测 minecraft-launcher-lib 是否已安装 */
+    
     public static boolean hasLauncherLib() {
         if (mllOk != null) return mllOk;
         synchronized (PythonDownloader.class) {
@@ -182,7 +156,7 @@ public final class PythonDownloader {
                     mllOk = false;
                     return false;
                 }
-                // 优先用内置依赖：把 vendor 目录塞进 sys.path 再 import
+                
                 String vendor = com.simplemc.launcher.util.PyBridge.vendorDir();
                 String probe = (vendor == null ? "" : "import sys; sys.path.insert(0, "
                         + "r'" + vendor.replace("'", "''") + "'); ")
@@ -202,13 +176,9 @@ public final class PythonDownloader {
         }
     }
 
-    /**
-     * 执行一次下载任务。
-     *
-     * @param request  请求（action / mc_version / ...）
-     * @param progress 进度回调
-     * @throws Exception 失败时抛出，异常信息里带 Python 的报错
-     */
+    
+
+
     public static void run(com.fasterxml.jackson.databind.node.ObjectNode request,
                            Progress progress) throws Exception {
         Path script = ensureScript();
@@ -218,7 +188,7 @@ public final class PythonDownloader {
         request.put("mc_dir", Constants.MC_DIR.toAbsolutePath().toString());
         String json = request.toString();
 
-        // 重置进度日志状态，并记录本次任务
+        
         resetLogState();
         Log.info("[下载] ===== 开始 =====");
         Log.info("[下载] 操作: " + request.path("action").asText("?"));
@@ -240,7 +210,7 @@ public final class PythonDownloader {
 
         Process p = pb.start();
 
-        // 异步读 stdout（流式），同时写 stdin 防止管道阻塞
+        
         final StringBuilder errBuf = new StringBuilder();
         final String[] error = {null};
         final long[] lastEmit = {0};
@@ -284,7 +254,7 @@ public final class PythonDownloader {
                         long cur = ev.path("current").asLong(0);
                         long total = ev.path("total").asLong(0);
 
-                        // 进度写进日志（节流：同阶段每 5% 或每 15 秒一条）
+                        
                         logProgress(msg, cur, total);
 
                         if (progress != null) progress.onProgress(msg, cur, total);
@@ -306,7 +276,7 @@ public final class PythonDownloader {
             }
         }
 
-        // 等进程结束，最长 30 分钟
+        
         if (!p.waitFor(30, TimeUnit.MINUTES)) {
             p.destroyForcibly();
             throw new IllegalStateException("下载超时（超过 30 分钟）");
@@ -324,9 +294,9 @@ public final class PythonDownloader {
         }
     }
 
-    // ---------------- 便捷方法 ----------------
+    
 
-    /** 安装原版 */
+    
     public static void installVanilla(String mcVersion, Progress progress)
             throws Exception {
         var req = com.simplemc.launcher.util.Http.MAPPER.createObjectNode();
@@ -336,7 +306,7 @@ public final class PythonDownloader {
         run(req, progress);
     }
 
-    /** 安装加载器（fabric / quilt / forge） */
+    
     public static void installLoader(String loader, String mcVersion,
                                      String loaderVersion, String javaPath,
                                      Progress progress) throws Exception {
@@ -350,7 +320,7 @@ public final class PythonDownloader {
         run(req, progress);
     }
 
-    /** 安装 NeoForge */
+    
     public static void installNeoForge(String mcVersion, String loaderVersion,
                                        String javaPath, Progress progress) throws Exception {
         var req = com.simplemc.launcher.util.Http.MAPPER.createObjectNode();
@@ -362,12 +332,9 @@ public final class PythonDownloader {
         run(req, progress);
     }
 
-    /**
-     * 安装 Modrinth 整合包的文件。
-     *
-     * @param mrpack    整合包文件
-     * @param targetDir 文件落到哪里（版本隔离下是 versions/&lt;id&gt;/game）
-     */
+    
+
+
     public static void installMrpack(Path mrpack, Path targetDir, Progress progress)
             throws Exception {
         var req = com.simplemc.launcher.util.Http.MAPPER.createObjectNode();
@@ -385,12 +352,12 @@ public final class PythonDownloader {
         req.put("workers", downloadWorkers());
     }
 
-    /** 当前的下载源：official / bmclapi */
+    
     public static String downloadSource() {
         try {
             String v = new com.simplemc.launcher.util.Config()
                     .getString("download_source");
-            // 兼容旧值：中文或 "自动" 都按官方处理
+            
             if (v == null || v.isBlank() || v.contains("自动")
                     || v.contains("官方")) {
                 return "official";
@@ -402,7 +369,7 @@ public final class PythonDownloader {
         }
     }
 
-    /** 并发线程数 */
+    
     public static int downloadWorkers() {
         try {
             String v = new com.simplemc.launcher.util.Config()

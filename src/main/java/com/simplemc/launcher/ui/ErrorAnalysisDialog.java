@@ -12,10 +12,7 @@ import javafx.scene.control.TextArea;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * 错误日志分析窗口：先用本地规则分析（不需要 AI / API 密钥）立即给出结果；
- * 如果开启了 AI 分析并填了 API 密钥，再把同一份日志发给 AI 做补充分析。
- */
+
 public final class ErrorAnalysisDialog {
 
     private ErrorAnalysisDialog() {}

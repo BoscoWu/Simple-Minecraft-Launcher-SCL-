@@ -23,11 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * 「任务管理」面板：左侧总进度/下载速度/剩余文件，右侧每个下载任务的进度。
- *
- * <p>纯本启动器风格（白卡片 + 主题色），不是 MyServer 界面。</p>
- */
+
 public final class DownloadTaskPanel {
 
     private final MainWindow window;
@@ -58,7 +54,7 @@ public final class DownloadTaskPanel {
     private void build() {
         root.setStyle("-fx-background-color: " + Theme.BG + ";");
 
-        // ---------- 顶部 ----------
+        
         HBox top = new HBox(10);
         top.setAlignment(Pos.CENTER_LEFT);
         top.setPadding(new Insets(14, 16, 10, 16));
@@ -85,7 +81,7 @@ public final class DownloadTaskPanel {
         top.getChildren().addAll(back, title, countLabel, spacer, cancelAllBtn, clearBtn);
         root.setTop(top);
 
-        // ---------- 左侧统计 ----------
+        
         VBox side = new VBox(12);
         side.setPadding(new Insets(0, 12, 12, 16));
         side.setPrefWidth(190);
@@ -98,7 +94,7 @@ public final class DownloadTaskPanel {
         side.getChildren().addAll(progressCard, speedCard, remainCard);
         root.setLeft(side);
 
-        // ---------- 右侧任务列表 ----------
+        
         ScrollPane scroll = new ScrollPane(listBox);
         scroll.setFitToWidth(true);
         scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
@@ -123,7 +119,7 @@ public final class DownloadTaskPanel {
         return card;
     }
 
-    /** 由 MainWindow 定时调用，更新统计与每一行 */
+    
     public void refresh() {
         List<Task> tasks = DownloadTaskManager.snapshot();
 
@@ -148,7 +144,7 @@ public final class DownloadTaskPanel {
             }
             row.update(t);
         }
-        // 已从管理器里移除的任务
+        
         rows.entrySet().removeIf(e -> {
             if (!ids.contains(e.getKey())) {
                 listBox.getChildren().remove(e.getValue().node);
@@ -166,7 +162,7 @@ public final class DownloadTaskPanel {
         clearBtn.setDisable(tasks.size() == done);
     }
 
-    /** 一个任务卡片 */
+    
     private static final class Row {
         final Node node;
         final Label percent = new Label("");

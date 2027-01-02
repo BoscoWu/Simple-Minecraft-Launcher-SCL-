@@ -31,11 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 单个服务器的设置页（覆盖整个启动器内容区）。
- *
- * <p>左侧分类：服务器配置 / 实例设置 / 插件 · 模组 / 更多功能。</p>
- */
+
 public final class ServerSettingsPage {
 
     private final MainWindow window;
@@ -79,7 +75,7 @@ public final class ServerSettingsPage {
     private void build() {
         root.setStyle("-fx-background-color: " + Theme.BG + ";");
 
-        // ---------- 顶部：返回 + 标题 ----------
+        
         HBox top = new HBox(10);
         top.setAlignment(Pos.CENTER_LEFT);
         top.setPadding(new Insets(12, 16, 10, 16));
@@ -94,7 +90,7 @@ public final class ServerSettingsPage {
         top.getChildren().addAll(back, title);
         root.setTop(top);
 
-        // ---------- 左侧分类 ----------
+        
         nav.setPadding(new Insets(0, 8, 12, 16));
         nav.setPrefWidth(170);
         nav.setMinWidth(170);
@@ -109,7 +105,7 @@ public final class ServerSettingsPage {
         }
         root.setLeft(nav);
 
-        // ---------- 右侧内容 ----------
+        
         content.setPadding(new Insets(0, 16, 12, 0));
         root.setCenter(content);
 
@@ -142,7 +138,7 @@ public final class ServerSettingsPage {
             default -> buildProperties();
         };
         content.setCenter(body);
-        // 分区切换：淡入 + 轻微上移
+        
         com.simplemc.launcher.ui.UiAnimations.fadeSlideIn(body, 6, 160);
     }
 
@@ -170,7 +166,7 @@ public final class ServerSettingsPage {
         liveTimer.play();
     }
 
-    // ---------------- 仪表盘 ----------------
+    
 
     private VBox whiteCard(double padding) {
         VBox v = new VBox(8);
@@ -234,7 +230,7 @@ public final class ServerSettingsPage {
             this.file = file;
         }
 
-        /** 返回自上次读取以来的新增行；首次读取/日志被重写时从末尾 256KB 开始 */
+        
         java.util.List<String> poll() {
             java.util.List<String> out = new java.util.ArrayList<>();
             try {
@@ -513,7 +509,7 @@ public final class ServerSettingsPage {
         ServerProps props = readProps();
         String localIp = localIpv4();
 
-        // ---------- 顶部状态卡 ----------
+        
         Label statusValue = new Label("已关闭");
         statusValue.setStyle("-fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: "
                 + Theme.TEXT_MUTED + ";");
@@ -545,7 +541,7 @@ public final class ServerSettingsPage {
                 com.simplemc.launcher.ui.UiIcons.icon("servers", 22, Theme.PRIMARY),
                 statusText, spacer(), powerBtn, crashBtn, openBtn);
 
-        // ---------- 指标卡 ----------
+        
         Label cpuValue = new Label("--");
         javafx.scene.control.ProgressBar cpuBar = statBar();
         VBox cpuCard = statCard("CPU", cpuValue, cpuBar, smallLabel("系统 CPU 使用率"));
@@ -563,7 +559,7 @@ public final class ServerSettingsPage {
         HBox stats = new HBox(10, cpuCard, memCard, jvmCard);
         for (Node n : stats.getChildren()) HBox.setHgrow(n, Priority.ALWAYS);
 
-        // ---------- 基本信息 ----------
+        
         VBox infoCard = whiteCard(14);
         infoCard.setPrefWidth(280);
         infoCard.setMinWidth(250);
@@ -603,7 +599,7 @@ public final class ServerSettingsPage {
         infoCard.getChildren().add(infoRow("游戏模式", infoValue(gamemodeText(props.gamemode))));
         infoCard.getChildren().add(infoRow("游戏难度", infoValue(difficultyText(props.difficulty))));
 
-        // ---------- 日志输出 + 玩家列表 ----------
+        
         Path logFile = dir.resolve("logs").resolve("latest.log");
         LogWatcher watcher = new LogWatcher(logFile);
         javafx.scene.control.TextArea logArea = new javafx.scene.control.TextArea();
@@ -717,7 +713,7 @@ public final class ServerSettingsPage {
         return scroll(body);
     }
 
-    // ---------------- 日志（服务器控制台） ----------------
+    
 
     private Node buildLogs() {
         VBox body = new VBox(10);
@@ -817,32 +813,7 @@ public final class ServerSettingsPage {
         return r;
     }
 
-    // ================= 服务器配置 =================
-
-    private static final Map<String, String> PROP_HINTS = new LinkedHashMap<>();
-
-    static {
-        PROP_HINTS.put("online-mode", "正版验证：正版验证开启(true)，盗版/离线用户将无法进入，关闭请填 false");
-        PROP_HINTS.put("gamemode", "游戏模式：survival(生存) / creative(创造) / adventure(冒险) / spectator(旁观)");
-        PROP_HINTS.put("difficulty", "游戏难度：peaceful / easy / normal / hard");
-        PROP_HINTS.put("max-players", "最大玩家数");
-        PROP_HINTS.put("server-port", "服务器端口，非必要无需更改");
-        PROP_HINTS.put("server-ip", "绑定服务器 IP，非必要请留空（这里不能自定义公网地址）");
-        PROP_HINTS.put("enable-command-block", "启用命令方块 (true/false)");
-        PROP_HINTS.put("view-distance", "视距，过大可能影响服务器性能");
-        PROP_HINTS.put("pvp", "PVP 模式：玩家间是否可互相伤害 (true/false)");
-        PROP_HINTS.put("level-name", "世界名称，默认 world");
-        PROP_HINTS.put("motd", "服务器 MOTD，服务器列表中显示的简介");
-        PROP_HINTS.put("allow-flight", "允许飞行（使用喷气背包等被误判时设为 true）");
-        PROP_HINTS.put("white-list", "开启白名单 (true/false)");
-        PROP_HINTS.put("enforce-whitelist", "白名单强制模式 (true/false)");
-        PROP_HINTS.put("spawn-protection", "出生点保护半径");
-        PROP_HINTS.put("max-world-size", "最大世界大小");
-        PROP_HINTS.put("hardcore", "极限模式 (true/false)");
-        PROP_HINTS.put("force-gamemode", "强制玩家使用默认游戏模式 (true/false)");
-        PROP_HINTS.put("generate-structures", "生成结构 (true/false)");
-        PROP_HINTS.put("allow-nether", "允许下界 (true/false)");
-    }
+    
 
     private Node buildProperties() {
         Path props = dir.resolve("server.properties");
@@ -867,7 +838,7 @@ public final class ServerSettingsPage {
                 Log.warn("读取 server.properties 失败: " + e.getMessage());
             }
         } else {
-            // 没有就展示一份默认配置
+            
             String[] defaults = {"server-port=25565", "motd=A Minecraft Server",
                     "max-players=20", "online-mode=true", "gamemode=survival",
                     "difficulty=easy", "level-name=world", "pvp=true"};
@@ -899,7 +870,7 @@ public final class ServerSettingsPage {
             rows.getChildren().add(none);
         }
 
-        // 添加配置项
+        
         HBox addRow = new HBox(8);
         addRow.setAlignment(Pos.CENTER_LEFT);
         TextField newKey = new TextField();
@@ -928,7 +899,7 @@ public final class ServerSettingsPage {
         Button save = new Button("保存");
         save.getStyleClass().add("btn-primary");
         save.setOnAction(e -> {
-            // 收集当前所有值
+            
             for (Map.Entry<String, TextField> fe : fields.entrySet()) {
                 values.put(fe.getKey(), fe.getValue().getText() == null
                         ? "" : fe.getValue().getText().trim());
@@ -950,7 +921,7 @@ public final class ServerSettingsPage {
                     out.add(line);
                 }
             }
-            // 新增的项追加到末尾
+            
             for (Map.Entry<String, String> e2 : values.entrySet()) {
                 if (!written.contains(e2.getKey())) {
                     out.add(e2.getKey() + "=" + e2.getValue());
@@ -989,17 +960,10 @@ public final class ServerSettingsPage {
         row.getChildren().addAll(k, f);
         fields.put(key, f);
         box.getChildren().add(row);
-        String hint = PROP_HINTS.get(key);
-        if (hint != null) {
-            Label h = new Label("注: " + hint);
-            h.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-            h.setWrapText(true);
-            box.getChildren().add(h);
-        }
         return box;
     }
 
-    // ================= 实例设置 =================
+    
 
     private Node buildInstance() {
         VBox body = new VBox(12);
@@ -1031,7 +995,7 @@ public final class ServerSettingsPage {
         Label javaLbl = new Label("服务器 Java：检测中...");
         javaLbl.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         javaLbl.setWrapText(true);
-        // 探测 Java 会启动进程，放后台，避免点开「实例设置」时卡顿
+        
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             JavaManager.JavaInfo found = null;
             try {
@@ -1076,7 +1040,7 @@ public final class ServerSettingsPage {
         return scroll(body);
     }
 
-    // ================= 插件 / 模组 =================
+    
 
     private Node buildPluginMods() {
         VBox body = new VBox(14);
@@ -1106,22 +1070,13 @@ public final class ServerSettingsPage {
             dl.setOnAction(e -> openDownloadBrowser(false));
             head.getChildren().add(dl);
         }
-        String model = pluginServer ? "插件" : (modServer ? "模组" : "");
-        Label hint = new Label(model.isEmpty()
-                ? "服务端类型：" + (type.isBlank() ? "未知" : type)
-                        + " · 原版服务端不支持插件或模组"
-                : "服务端类型：" + type + " · 支持从 Modrinth 下载"
-                        + model + "到 " + (pluginServer ? "plugins" : "mods") + " 目录");
-        hint.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        hint.setWrapText(true);
-
-        body.getChildren().addAll(head, hint,
+        body.getChildren().addAll(head,
                 buildFileList("插件（plugins）", dir.resolve("plugins")),
                 buildFileList("模组（mods）", dir.resolve("mods")));
         return scroll(body);
     }
 
-    /** 读 server_info.json 里的服务端类型和 MC 版本，缺失时从目录名推断 */
+    
     private String[] serverTypeAndVersion() {
         String type = "", ver = "";
         Path info = dir.resolve("server_info.json");
@@ -1157,7 +1112,7 @@ public final class ServerSettingsPage {
         return t.equals("fabric") || t.equals("quilt");
     }
 
-    /** 在右侧内容区打开 Modrinth 浏览器（下载插件或模组到服务器目录） */
+    
     private void openDownloadBrowser(boolean pluginMode) {
         String[] sv = serverTypeAndVersion();
         String loader = ServerContentBrowser.loaderFor(sv[0]);
@@ -1210,7 +1165,7 @@ public final class ServerSettingsPage {
         return box;
     }
 
-    // ================= 更多功能 =================
+    
 
     private Node buildMore() {
         VBox body = new VBox(12);
@@ -1259,7 +1214,7 @@ public final class ServerSettingsPage {
         return scroll(body);
     }
 
-    // ================= 工具 =================
+    
 
     private Path findJar() {
         try (var s = Files.list(dir)) {

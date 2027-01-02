@@ -25,24 +25,21 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/**
- * 原版 Minecraft 安装器：下载版本 JSON、客户端 jar、libraries、assets。
- */
+
 public final class VanillaInstaller {
 
-    /** 统一进度回调 */
+    
     public interface Progress {
-        /** @param stage 当前阶段说明 */
+        
         void onStage(String stage);
-        /** @param current 已完成文件数 */
+        
         void onProgress(long current, long total);
     }
 
     private static final int PARALLEL = 8;
-    /**
-     * 资源文件并发数。
-     * 官方 CDN 对中等并发容忍度不错，8 并发在保证速度的同时不易被限流。
-     */
+    
+
+
     private static final int PARALLEL_ASSETS = 8;
 
     private final Path mcDir;
@@ -51,25 +48,21 @@ public final class VanillaInstaller {
         this.mcDir = mcDir;
     }
 
-    /**
-     * 安装指定版本。
-     *
-     * @param versionId 如 "1.21.1"
-     * @param progress  进度回调（可为 null）
-     * @return 安装后的版本 JSON
-     */
+    
+
+
     public JsonNode install(String versionId, JsonNode versionEntryJson, Progress progress)
             throws Exception {
         report(progress).onStage("获取版本信息 " + versionId);
 
-        // 1. 拿到版本 JSON（如果没给就自己去拉）
+        
         JsonNode vjson = versionEntryJson;
         if (vjson == null || !vjson.has("libraries")) {
             String url = fetchVersionUrl(versionId);
             vjson = Http.fetchJson(url);
         }
 
-        // 2. 写版本 JSON
+        
         Path versionDir = mcDir.resolve("versions").resolve(versionId);
         Files.createDirectories(versionDir);
         Path versionJsonFile = versionDir.resolve(versionId + ".json");
@@ -77,7 +70,7 @@ public final class VanillaInstaller {
                 Http.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(vjson),
                 StandardCharsets.UTF_8);
 
-        // 3. 下载客户端 jar
+        
         JsonNode client = vjson.path("downloads").path("client");
         if (client.isMissingNode()) {
             throw new IllegalStateException("版本 " + versionId + " 没有客户端下载信息");
@@ -90,7 +83,7 @@ public final class VanillaInstaller {
             Downloader.download(preferMirror(clientUrl), clientJar, null, clientSha1);
         }
 
-        // 4. 下载 libraries
+        
         JsonNode libs = vjson.path("libraries");
         List<DownloadTask> tasks = new ArrayList<>();
         if (libs.isArray()) {
@@ -101,7 +94,7 @@ public final class VanillaInstaller {
         report(progress).onStage("下载依赖库 (" + tasks.size() + " 个)");
         downloadAll(tasks, progress);
 
-        // 5. 下载 assets
+        
         JsonNode assetIndex = vjson.path("assetIndex");
         if (!assetIndex.isMissingNode()) {
             String indexUrl = assetIndex.path("url").asText();
@@ -114,9 +107,9 @@ public final class VanillaInstaller {
             if (!Files.isRegularFile(indexPath)
                     || (!indexSha1.isEmpty()
                         && !Downloader.sha1(indexPath).equalsIgnoreCase(indexSha1))) {
-                // assetIndex 的 URL 形如 /v1/packages/<sha1>/<id>.json，
-                // BMCLAPI 镜像这个路径时可能返回错误内容导致 SHA1 不符，
-                // 所以镜像失败后必须回退官方源重试。
+                
+                
+                
                 List<String> urls = preferMirror(indexUrl);
                 boolean got = false;
                 Exception last = null;
@@ -132,7 +125,7 @@ public final class VanillaInstaller {
                     }
                 }
                 if (!got) {
-                    // 最后兜底：不校验 SHA1 再试一次（有些镜像内容一致但 hash 字段不规范）
+                    
                     for (String u : urls) {
                         try {
                             Downloader.download(List.of(u), indexPath, null, null);
@@ -150,7 +143,7 @@ public final class VanillaInstaller {
                 Log.info("资源索引已就绪: " + indexPath.getFileName());
             }
 
-            // 下载资源对象
+            
             List<DownloadTask> assetTasks = collectAssetDownloads(indexPath);
             if (!assetTasks.isEmpty()) {
                 report(progress).onStage("下载资源文件 (" + assetTasks.size() + " 个)");
@@ -163,10 +156,9 @@ public final class VanillaInstaller {
         return vjson;
     }
 
-    /**
-     * 只下载某个版本 JSON 里声明的 libraries（不含客户端 jar 与资源）。
-     * 用于加载器安装后补齐依赖。
-     */
+    
+
+
     public void installLibrariesOnly(JsonNode vjson, Progress progress) throws Exception {
         List<DownloadTask> tasks = new ArrayList<>();
         JsonNode libs = vjson.path("libraries");
@@ -192,12 +184,9 @@ public final class VanillaInstaller {
         return url;
     }
 
-    /**
-     * 把一个官方 URL 展开成一串候选地址：全部国内镜像在前，官方兜底。
-     *
-     * <p>镜像不止一个（见 {@link VersionManager#MIRROR_BASES}），
-     * 其中一个被限流或挂掉时 Downloader 会自动换下一个。</p>
-     */
+    
+
+
     public static List<String> preferMirror(String originalUrl) {
         List<String> out = new ArrayList<>();
         if (originalUrl == null) return out;
@@ -212,7 +201,7 @@ public final class VanillaInstaller {
         return out;
     }
 
-    /** 按镜像规则转换单个地址；不是可镜像的官方地址时返回 null */
+    
     private static String toMirror(String url, String base) {
         if (url.startsWith("https://piston-meta.mojang.com")) {
             return url.replace("https://piston-meta.mojang.com", base);
@@ -232,10 +221,10 @@ public final class VanillaInstaller {
         return null;
     }
 
-    /** 一条下载任务 */
+    
     private record DownloadTask(List<String> urls, Path dest, String sha1, long size) {}
 
-    /** 收集一个 library 里需要下载的文件 */
+    
     private void collectLibraryDownloads(JsonNode lib, List<DownloadTask> tasks) {
         if (!ruleAllows(lib)) return;
 
@@ -253,7 +242,7 @@ public final class VanillaInstaller {
                 }
             }
         } else {
-            // 没有 downloads.artifact 时，用 name 的 maven 坐标 + url 仓库地址
+            
             String name = lib.path("name").asText("");
             String repo = lib.path("url").asText("");
             String sha1 = lib.path("sha1").asText("");
@@ -265,7 +254,7 @@ public final class VanillaInstaller {
                     String url = base + mavenRelative(name);
                     List<String> urls = new ArrayList<>();
                     urls.add(url);
-                    // 官方库再加一个 MC 库镜像兜底
+                    
                     if (repo.isBlank() || repo.contains("minecraft")) {
                         urls.add(VersionManager.BMCLAPI_BASE + "/maven/" + mavenRelative(name));
                     }
@@ -279,7 +268,7 @@ public final class VanillaInstaller {
             }
         }
 
-        // 带 classifiers 的（常见于 natives）
+        
         JsonNode classifiers = downloads.path("classifiers");
         if (classifiers.isObject()) {
             String nativesKey = nativesClassifierKey(lib);
@@ -302,7 +291,7 @@ public final class VanillaInstaller {
         }
     }
 
-    /** maven 坐标 -> libraries 下的路径 */
+    
     private Path mavenToPath(String coord) {
         try {
             String[] p = coord.split(":");
@@ -318,7 +307,7 @@ public final class VanillaInstaller {
         }
     }
 
-    /** maven 坐标 -> 仓库相对路径 */
+    
     private static String mavenRelative(String coord) {
         String[] p = coord.split(":");
         if (p.length < 3) return "";
@@ -328,7 +317,7 @@ public final class VanillaInstaller {
                 + artifact + "-" + version + classifier + ".jar";
     }
 
-    /** 计算当前平台需要的 natives classifier key */
+    
     private String nativesClassifierKey(JsonNode lib) {
         JsonNode natives = lib.path("natives");
         if (natives.isMissingNode()) return null;
@@ -349,7 +338,7 @@ public final class VanillaInstaller {
         return System.getProperty("os.arch", "").contains("64");
     }
 
-    /** 规则判断（只处理 os 规则） */
+    
     private boolean ruleAllows(JsonNode lib) {
         JsonNode rules = lib.path("rules");
         if (!rules.isArray() || rules.isEmpty()) return true;
@@ -377,7 +366,7 @@ public final class VanillaInstaller {
         return allowed;
     }
 
-    /** 资源索引 → 下载任务 */
+    
     private List<DownloadTask> collectAssetDownloads(Path indexPath) throws IOException {
         List<DownloadTask> tasks = new ArrayList<>();
         JsonNode index = Http.MAPPER.readTree(Files.readAllBytes(indexPath));
@@ -398,8 +387,8 @@ public final class VanillaInstaller {
             String sub = hash.substring(0, 2);
             Path dest = objectsDir.resolve(sub).resolve(hash);
             if (Files.isRegularFile(dest) && Files.size(dest) == size) continue;
-            // 国内网络下 BMCLAPI 明显快于官方 CDN，所以镜像优先。
-            // 镜像失败（429 / 502 / 超时）时 Downloader 自动回退官方地址。
+            
+            
             String mirror = VersionManager.BMCLAPI_BASE + "/assets/" + sub + "/" + hash;
             String official = "https://resources.download.minecraft.net/" + sub + "/" + hash;
             tasks.add(new DownloadTask(List.of(mirror, official), dest, hash, size));
@@ -410,7 +399,7 @@ public final class VanillaInstaller {
         return tasks;
     }
 
-    /** 并发下载一批任务 */
+    
     private void downloadAll(List<DownloadTask> tasks, Progress progress) throws Exception {
         downloadAll(tasks, progress, PARALLEL);
     }
@@ -433,7 +422,7 @@ public final class VanillaInstaller {
                     java.util.function.BooleanSupplier prevToken = Downloader.cancelToken();
                     if (token != null) Downloader.setCancelToken(token);
                     try {
-                    // 所有网络错误都重试（TLS 握手失败 / 超时 / 429 限流 等），最多 4 次
+                    
                     boolean ok = false;
                     for (int attempt = 0; attempt < 4 && !ok; attempt++) {
                         if (Downloader.isCancelled()) throw new IllegalStateException("下载已取消");
@@ -457,7 +446,7 @@ public final class VanillaInstaller {
                                 break;
                             }
                             try {
-                                // 退避：1s / 2s / 4s
+                                
                                 Thread.sleep(1000L * (1L << attempt));
                             } catch (InterruptedException ie) {
                                 Thread.currentThread().interrupt();
@@ -494,7 +483,7 @@ public final class VanillaInstaller {
         return Downloader.sha1(dest).equalsIgnoreCase(sha1);
     }
 
-    /** 解压 natives（老版本需要） */
+    
     public static void extractNatives(JsonNode vjson, Path nativesDir) throws IOException {
         Files.createDirectories(nativesDir);
         JsonNode libs = vjson.path("libraries");

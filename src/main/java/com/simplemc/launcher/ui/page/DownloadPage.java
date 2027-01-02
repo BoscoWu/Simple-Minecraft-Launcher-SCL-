@@ -25,9 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * 下载页：左侧分类（游戏/模组/整合包/...），右侧内容。
- */
+
 public final class DownloadPage {
 
     private static final String[] CATEGORIES = {
@@ -55,10 +53,12 @@ public final class DownloadPage {
     private final StackPane contentArea = new StackPane();
     private final Map<String, Button> navButtons = new LinkedHashMap<>();
     private final Map<String, VBox> pages = new LinkedHashMap<>();
+    private final Map<String, Runnable> pageInitialSearch = new LinkedHashMap<>();
+    private final java.util.Set<String> searchStarted = new java.util.HashSet<>();
 
     private String currentCategory = "游戏";
 
-    // 游戏页控件
+    
     private VBox versionListBox;
 
     public DownloadPage(MainWindow window, Config config) {
@@ -72,10 +72,10 @@ public final class DownloadPage {
     }
 
     private void build() {
-        // 左侧分类
+        
         navBox.getStyleClass().add("dl-nav");
         navBox.setPadding(new Insets(12, 8, 12, 8));
-        // 分类按钮之间统一间距，保证视觉上完全一致
+        
         navBox.setSpacing(2);
         navBox.setFillWidth(true);
 
@@ -85,7 +85,7 @@ public final class DownloadPage {
         navBox.getChildren().add(header);
 
         for (String cat : CATEGORIES) {
-            // 不显示 emoji 图标，所有分类标签保持同样大小
+            
             Button b = new Button(cat);
             b.getStyleClass().add("dl-nav-item");
             b.setMaxWidth(Double.MAX_VALUE);
@@ -102,21 +102,13 @@ public final class DownloadPage {
         contentArea.setStyle("-fx-background-color: " + Theme.BG + ";");
         root.setCenter(contentArea);
 
-        // 预建页面
         pages.put("游戏", buildGamePage());
-        for (String cat : CATEGORIES) {
-            if (!pages.containsKey(cat)) {
-                pages.put(cat, buildModrinthPage(cat));
-            }
-        }
-
         showCategory("游戏");
     }
 
-    /**
-     * 每次点击顶部「下载」标签时调用：左侧分类栏所有分类项
-     * 从左（屏幕外）往右（原位置）依次弹出。
-     */
+    
+
+
     public void playNavIntro() {
         if (navAnim != null) {
             navAnim.stop();
@@ -127,31 +119,40 @@ public final class DownloadPage {
             Button b = navButtons.get(cat);
             if (b != null) items.add(b);
         }
-        // 快速、近似同时弹出：每项 160ms，间隔仅 14ms
+        
         navAnim = com.simplemc.launcher.ui.UiAnimations
                 .staggerSlideInFromLeft(items, 240, 160, 14);
     }
 
-    /** 切换分类 */
+    
     public void showCategory(String cat) {
         currentCategory = cat;
         navButtons.forEach((k, b) -> {
             b.getStyleClass().remove("dl-nav-item-active");
             if (k.equals(cat)) b.getStyleClass().add("dl-nav-item-active");
         });
-        javafx.scene.Node page = pages.get(cat);
+        VBox built = pages.get(cat);
+        if (built == null) {
+            built = "游戏".equals(cat) ? buildGamePage() : buildModrinthPage(cat);
+            pages.put(cat, built);
+            Runnable initial = pageInitialSearch.remove(cat);
+            if (initial != null && searchStarted.add(cat)) {
+                Platform.runLater(initial);
+            }
+        }
+        javafx.scene.Node page = built;
         contentArea.getChildren().setAll(page);
-        // 分类切换：淡入 + 轻微上移
+        
         com.simplemc.launcher.ui.UiAnimations.fadeSlideIn(page, 8, 180);
     }
 
-    // ---------------- 游戏页 ----------------
+    
 
     private VBox buildGamePage() {
         VBox page = new VBox(10);
         page.setPadding(new Insets(16));
 
-        // 版本列表（加载器选择移到了点击版本后的下载对话框里）
+        
         ScrollPane scroll = new ScrollPane();
         scroll.setFitToWidth(true);
         scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
@@ -161,11 +162,11 @@ public final class DownloadPage {
         VBox.setVgrow(scroll, Priority.ALWAYS);
         page.getChildren().add(scroll);
 
-        // 异步加载版本
+        
         CompletableFuture.runAsync(() -> {
             try {
                 List<VersionManager.VersionInfo> all = versionManager.listAllVersions();
-                // Python 分组要起进程，也在后台做完再交给 UI 线程
+                
                 final java.util.Set<String> aprilIds = classifyByPython(all);
                 Platform.runLater(() -> {
                     renderVersionGroups(all, aprilIds);
@@ -184,18 +185,13 @@ public final class DownloadPage {
         return page;
     }
 
-    /**
-     * 调用 Python 脚本对版本清单分组，返回愚人节版本 ID 集合。
-     *
-     * <p>这是「多语言混编」的接入点：版本分类这类纯逻辑交给 Python，
-     * Java 只负责界面。Python 不可用时返回 null，调用方回退 Java 实现。</p>
-     *
-     * @return 成功返回集合；Python 不可用或失败返回 null
-     */
+    
+
+
     private java.util.Set<String> classifyByPython(List<VersionManager.VersionInfo> all) {
         if (!com.simplemc.launcher.util.PyBridge.isAvailable()) return null;
         try {
-            // 构造请求 JSON
+            
             com.fasterxml.jackson.databind.ObjectMapper mapper =
                     new com.fasterxml.jackson.databind.ObjectMapper();
             com.fasterxml.jackson.databind.node.ObjectNode req =
@@ -234,7 +230,7 @@ public final class DownloadPage {
         }
     }
 
-    /** 按 4 组渲染版本列表（正式版/预览版/远古版/愚人节版） */
+    
     private void renderVersionGroups(List<VersionManager.VersionInfo> all,
                                      java.util.Set<String> aprilIds) {
         versionListBox.getChildren().clear();
@@ -245,7 +241,7 @@ public final class DownloadPage {
         groups.put("远古版", new ArrayList<>());
         groups.put("愚人节版", new ArrayList<>());
 
-        // aprilIds 由后台线程里的 classifyByPython 算好（Python 分组在那边做）
+        
 
         for (VersionManager.VersionInfo v : all) {
             String type = v.type();
@@ -265,10 +261,10 @@ public final class DownloadPage {
             }
         }
 
-        // ---------- 最新版本卡片 ----------
+        
         versionListBox.getChildren().add(buildLatestCard(all, groups));
 
-        // ---------- 四个可折叠分组 ----------
+        
         for (var e : groups.entrySet()) {
             List<VersionManager.VersionInfo> list = e.getValue();
             if (list.isEmpty()) continue;
@@ -276,7 +272,7 @@ public final class DownloadPage {
         }
     }
 
-    /** 顶部"最新版本"卡片：最新正式版 + 最新预览版（不带图标） */
+    
     private VBox buildLatestCard(List<VersionManager.VersionInfo> all,
                                  Map<String, List<VersionManager.VersionInfo>> groups) {
         VBox card = new VBox(6);
@@ -300,7 +296,7 @@ public final class DownloadPage {
         return card;
     }
 
-    /** 最新版本的一行：版本号 + 说明 + 安装按钮（无图标） */
+    
     private HBox makeLatestRow(VersionManager.VersionInfo v, String label) {
         HBox row = new HBox(10);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -328,11 +324,11 @@ public final class DownloadPage {
         return row;
     }
 
-    /** 把 ISO 时间转成 2026/9/15 19:23 这种形式 */
+    
     private static String formatReleaseTime(String iso) {
         if (iso == null || iso.isBlank()) return "未知时间";
         try {
-            // 形如 2026-09-15T19:23:00+00:00
+            
             java.time.OffsetDateTime odt = java.time.OffsetDateTime.parse(iso);
             java.time.ZonedDateTime local =
                     odt.atZoneSameInstant(java.time.ZoneId.systemDefault());
@@ -353,16 +349,15 @@ public final class DownloadPage {
         }
     }
 
-    /**
-     * 一个可折叠的版本分组：标题行（名称 + 数量 + 箭头）+ 展开后的版本列表。
-     * 样式沿用本项目的蓝色主题。
-     */
+    
+
+
     private VBox buildGroupSection(String name, List<VersionManager.VersionInfo> list) {
         VBox section = new VBox(0);
         section.setStyle("-fx-background-color: white; -fx-background-radius: 8;"
                 + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 8;");
 
-        // ---- 标题行 ----
+        
         HBox header = new HBox(8);
         header.setAlignment(Pos.CENTER_LEFT);
         header.setPadding(new Insets(12, 14, 12, 14));
@@ -379,24 +374,24 @@ public final class DownloadPage {
 
         header.getChildren().addAll(title, arrow);
 
-        // ---- 内容区 ----
+        
         VBox content = new VBox(3);
         content.setPadding(new Insets(0, 10, 10, 10));
         content.setVisible(false);
         content.setManaged(false);
 
-        // 懒加载：首次展开时才填充
+        
         final boolean[] loaded = {false};
 
         Runnable loadFirst = () -> {
             if (loaded[0]) return;
             loaded[0] = true;
-            // 直接全部列出，不再分页（去掉「加载更多」按钮）；
-            // 但一次建几百行控件会卡住界面，所以分帧添加
+            
+            
             addVersionRowsChunked(content, list, 0);
         };
 
-        // 点击标题展开/收起
+        
         header.setOnMouseClicked(e -> {
             boolean show = !content.isVisible();
             if (show) {
@@ -407,7 +402,7 @@ public final class DownloadPage {
             arrow.setText(show ? "∧" : "∨");
         });
 
-        // 初始全部收起（进入下载页时所有下拉框都是收起状态）
+        
         content.setVisible(false);
         content.setManaged(false);
         arrow.setText("∨");
@@ -416,7 +411,7 @@ public final class DownloadPage {
         return section;
     }
 
-    /** 分帧添加版本行：每次 30 行，避免一次建几百个控件卡住界面 */
+    
     private void addVersionRowsChunked(VBox content, List<VersionManager.VersionInfo> list,
                                        int from) {
         int to = Math.min(list.size(), from + 30);
@@ -428,7 +423,7 @@ public final class DownloadPage {
         }
     }
 
-    /** 已知的愚人节版本 ID（发布日期为 4 月 1 日，作为辅助判据） */
+    
     private static final java.util.Set<String> APRIL_FOOLS = java.util.Set.of(
             "15w14a",
             "1.rv-pre1",
@@ -439,40 +434,32 @@ public final class DownloadPage {
             "24w14potato",
             "25w14craftmine");
 
-    /**
-     * 判断是否为愚人节版本。
-     *
-     * <p><b>主要依据：发布时间为 4 月 1 日</b>（Mojang 的愚人节彩蛋版本都在这一天发布）。</p>
-     *
-     * <p>辅助依据（防止清单里时间戳缺失或时区差异导致漏判）：
-     * 编号匹配已知版本 ID，或 ID 中含明显彩蛋关键词。</p>
-     *
-     * @param id          版本 ID
-     * @param releaseTime ISO 格式发布时间，如 2024-04-01T12:00:00+00:00
-     */
+    
+
+
     private boolean isAprilFools(String id, String releaseTime) {
-        // 1. 优先看发布日期是否为 4 月 1 日
+        
         if (isAprilFirst(releaseTime)) return true;
 
-        // 2. 兜底：已知愚人节版本 ID
+        
         if (id == null) return false;
         String low = id.toLowerCase().trim();
         if (APRIL_FOOLS.contains(low)) return true;
 
-        // 3. 再兜底：ID 里带明显彩蛋关键词
+        
         if (low.contains("shareware") || low.contains("oneblockatatime")
                 || low.contains("craftmine") || low.endsWith("potato")
                 || low.contains("_or_b") || low.contains("rv-pre")) {
             return true;
         }
-        // 含非 ASCII 字符（某些清单会写成 20w14∞）
+        
         for (int i = 0; i < id.length(); i++) {
             if (id.charAt(i) > 127) return true;
         }
         return false;
     }
 
-    /** 发布时间是否为 4 月 1 日（按本地时区判断，兼容多种 ISO 写法） */
+    
     private static boolean isAprilFirst(String releaseTime) {
         if (releaseTime == null || releaseTime.isBlank()) return false;
         try {
@@ -490,7 +477,7 @@ public final class DownloadPage {
             return local.getMonthValue() == 4 && local.getDayOfMonth() == 1;
         } catch (Exception ignored) {
         }
-        // 最后按字符串兜底：匹配 -04-01 或 /04/01
+        
         return releaseTime.contains("-04-01") || releaseTime.contains("/04/01");
     }
 
@@ -501,7 +488,7 @@ public final class DownloadPage {
         row.setStyle("-fx-background-color: #f7fafd; -fx-background-radius: 5;"
                 + "-fx-cursor: hand;");
 
-        // 悬停高亮
+        
         row.setOnMouseEntered(e -> row.setStyle(
                 "-fx-background-color: #e9f2fb; -fx-background-radius: 5;"
                 + "-fx-cursor: hand;"));
@@ -513,10 +500,10 @@ public final class DownloadPage {
         name.setStyle("-fx-font-weight: bold; -fx-font-size: 13px; -fx-text-fill: "
                 + Theme.TEXT + ";");
         name.setPrefWidth(150);
-        name.setMinWidth(150);       // 关键：防止被 spacer 挤成 0 宽
+        name.setMinWidth(150);       
         name.setMaxWidth(Region.USE_PREF_SIZE);
 
-        // 发布时间
+        
         Label time = new Label(formatReleaseTime(v.releaseTime()));
         time.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
 
@@ -524,7 +511,7 @@ public final class DownloadPage {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         spacer.setMinWidth(10);
 
-        // 类型标签（浅色小徽章）
+        
         Label type = new Label(v.typeName());
         type.setStyle("-fx-font-size: 10.5px; -fx-text-fill: " + Theme.PRIMARY + ";"
                 + "-fx-background-color: #e3eefb; -fx-background-radius: 4;"
@@ -543,22 +530,22 @@ public final class DownloadPage {
         return row;
     }
 
-    // ---------------- 下载覆盖层（内嵌在主界面里，不是独立窗口）----------------
+    
 
-    /** 选中版本后覆盖整个启动器界面的下载面板：顶部版本名 + 加载器列表 + 开始下载 */
+    
     private void showInstallDialog(VersionManager.VersionInfo v) {
         if (installing) {
             alert(Alert.AlertType.INFORMATION, "已有安装任务正在进行，请稍候");
             return;
         }
 
-        // 覆盖层：用 BorderPane 铺满整个启动器内容区
+        
         javafx.scene.layout.BorderPane overlay = new javafx.scene.layout.BorderPane();
         overlay.setStyle("-fx-background-color: " + Theme.BG + ";");
         overlay.setMaxWidth(Double.MAX_VALUE);
         overlay.setMaxHeight(Double.MAX_VALUE);
 
-        // ---- 顶部区：返回箭头 + 版本号 ----
+        
         VBox topArea = new VBox(8);
         topArea.setPadding(new Insets(14, 16, 10, 16));
 
@@ -578,7 +565,7 @@ public final class DownloadPage {
         top.getChildren().addAll(back, verField);
         topArea.getChildren().add(top);
 
-        // ---- 加载器列表 ----
+        
         ToggleGroup group = new ToggleGroup();
         LoaderInstaller.Loader[] loaders = {
                 LoaderInstaller.Loader.VANILLA,
@@ -603,7 +590,7 @@ public final class DownloadPage {
             RadioButton rb = new RadioButton();
             rb.setToggleGroup(group);
             rb.setUserData(l);
-            // 原版默认选中
+            
             if (l == LoaderInstaller.Loader.VANILLA) rb.setSelected(true);
 
             Label name = new Label(l.display);
@@ -615,7 +602,7 @@ public final class DownloadPage {
             Region spacer = new Region();
             HBox.setHgrow(spacer, Priority.ALWAYS);
 
-            // 状态文字 / 可点击按钮取决于该加载器当前是否可用
+            
             javafx.scene.Node actionNode = buildLoaderAction(l, v, rb);
 
             Label arrow = new Label("›");
@@ -623,9 +610,9 @@ public final class DownloadPage {
 
             item.getChildren().addAll(rb, name, spacer, actionNode, arrow);
 
-            // 点击整行选中
+            
             item.setOnMouseClicked(e -> rb.setSelected(true));
-            // 选中时高亮
+            
             rb.selectedProperty().addListener((obs, was, now) -> {
                 if (now) {
                     item.setStyle("-fx-background-color: #e9f2fb; -fx-background-radius: 8;"
@@ -650,7 +637,7 @@ public final class DownloadPage {
         sp.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
         sp.setPadding(new Insets(0, 16, 0, 16));
 
-        // ---- 底部：开始下载（铺满整个窗口宽度）----
+        
         Button startBtn = new Button("⬇  开始下载");
         startBtn.setMaxWidth(Double.MAX_VALUE);
         startBtn.setPrefHeight(46);
@@ -676,7 +663,7 @@ public final class DownloadPage {
         bottomArea.setPadding(new Insets(10, 16, 16, 16));
         bottomArea.getChildren().add(startBtn);
 
-        // 组装：顶部 / 中间可滚动 / 底部固定
+        
         overlay.setTop(topArea);
         overlay.setCenter(sp);
         overlay.setBottom(bottomArea);
@@ -685,11 +672,9 @@ public final class DownloadPage {
         window.showOverlay(overlay);
     }
 
-    /**
-     * 加载器右侧的操作控件：
-     * 原版 / OptiFine 显示说明文字；Forge/Fabric 等显示可点的「添加」按钮，
-     * 点击会打开加载器子选项（目前提示可选版本）。
-     */
+    
+
+
     private javafx.scene.Node buildLoaderAction(LoaderInstaller.Loader l,
                                                 VersionManager.VersionInfo v,
                                                 RadioButton rb) {
@@ -704,7 +689,7 @@ public final class DownloadPage {
             return s;
         }
 
-        // 其余加载器：可点击的「添加」按钮
+        
         Button add = new Button("添加");
         add.setStyle("-fx-background-color: #e3eefb; -fx-text-fill: " + Theme.PRIMARY + ";"
                 + "-fx-background-radius: 6; -fx-padding: 3 14 3 14;"
@@ -716,7 +701,7 @@ public final class DownloadPage {
         return add;
     }
 
-    /** 点击某个加载器的「添加」后，显示该加载器的可用版本列表 */
+    
     private void showLoaderOptions(LoaderInstaller.Loader loader,
                                    VersionManager.VersionInfo v) {
         javafx.scene.layout.BorderPane overlay = new javafx.scene.layout.BorderPane();
@@ -730,7 +715,7 @@ public final class DownloadPage {
         back.setStyle("-fx-background-color: transparent; -fx-font-size: 18px;"
                 + "-fx-text-fill: " + Theme.TEXT_MUTED + "; -fx-cursor: hand;"
                 + "-fx-padding: 0 8 0 0;");
-        // 返回上一层（重新打开主选择面板）
+        
         back.setOnAction(e -> showInstallDialog(v));
         Label title = new Label(loader.display + " — " + v.id());
         title.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: "
@@ -754,7 +739,7 @@ public final class DownloadPage {
 
         window.showOverlay(overlay);
 
-        // 所有加载器都异步拉取真实版本列表（含 Forge / NeoForge）
+        
         CompletableFuture.runAsync(() -> {
             List<LoaderInstaller.LoaderVersion> versions = new ArrayList<>();
             String err = null;
@@ -772,7 +757,7 @@ public final class DownloadPage {
                     listBox.getChildren().add(e1);
                     return;
                 }
-                // 数量标题
+                
                 Label count = new Label("共 " + versions.size() + " 个版本");
                 count.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED
                         + "; -fx-padding: 0 0 4 2;");
@@ -816,20 +801,18 @@ public final class DownloadPage {
         });
     }
 
-    // ---------------- 安装 ----------------
+    
 
     private volatile boolean installing = false;
 
-    /** 自动选加载器最新版本 */
+    
     private void doInstallVersion(String mcVersion, LoaderInstaller.Loader loader) {
         doInstallVersionWithLoader(mcVersion, loader, null);
     }
 
-    /**
-     * 安装指定版本 + 加载器。
-     *
-     * @param loaderVersion 加载器版本，null 表示自动选最新
-     */
+    
+
+
     private void doInstallVersionWithLoader(String mcVersion,
                                             LoaderInstaller.Loader loader,
                                             String loaderVersion) {
@@ -859,7 +842,7 @@ public final class DownloadPage {
                     }
                 };
 
-                // 先装原版
+                
                 List<VersionManager.VersionInfo> all = versionManager.listAllVersions();
                 var target = all.stream().filter(x -> x.id().equals(mcVersion))
                         .findFirst().orElseThrow(() ->
@@ -869,7 +852,7 @@ public final class DownloadPage {
 
                 String finalVersionId = mcVersion;
 
-                // 再装加载器
+                
                 if (loader != LoaderInstaller.Loader.VANILLA) {
                     DownloadTaskManager.stage(task, "安装 " + loader.display + "...");
                     Platform.runLater(() -> window.setProgress(
@@ -940,13 +923,13 @@ public final class DownloadPage {
     }
 
 
-    // ---------------- Modrinth 内容页 ----------------
+    
 
     private VBox buildModrinthPage(String category) {
         VBox page = new VBox(10);
         page.setPadding(new Insets(16));
 
-        // 标题行：标题 + 整合包专用的「导入本地整合包」按钮
+        
         HBox titleRow = new HBox(10);
         titleRow.setAlignment(Pos.CENTER_LEFT);
         Label title = new Label(category);
@@ -956,14 +939,6 @@ public final class DownloadPage {
         HBox.setHgrow(titleSpacer, Priority.ALWAYS);
         titleRow.getChildren().addAll(title, titleSpacer);
 
-        if ("整合包".equals(category)) {
-            Button importBtn = new Button("📂 导入本地整合包");
-            importBtn.setStyle("-fx-background-color: " + Theme.PRIMARY + ";"
-                    + "-fx-text-fill: white; -fx-background-radius: 6;"
-                    + "-fx-padding: 7 16 7 16; -fx-font-size: 13px; -fx-cursor: hand;");
-            importBtn.setOnAction(e -> doImportModpack());
-            titleRow.getChildren().add(importBtn);
-        }
 
         HBox searchRow = new HBox(8);
         searchRow.setAlignment(Pos.CENTER_LEFT);
@@ -974,7 +949,7 @@ public final class DownloadPage {
         searchBtn.getStyleClass().add("btn-primary");
         searchRow.getChildren().addAll(search, searchBtn);
 
-        // ---------- 筛选栏：来源 / 标签 / 排序 / 版本 / 加载器 + 刷新 ----------
+        
         ComboBox<String> fSource = filterCombo(
                 new String[]{"全部", "Modrinth"}, "全部", 110);
         ComboBox<String> fTag = filterCombo(tagOptions(category), "全部", 130);
@@ -1005,7 +980,7 @@ public final class DownloadPage {
         filterBar.setStyle("-fx-background-color: white; -fx-background-radius: 8;"
                 + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 8;");
 
-        // 来源目前只有 Modrinth（CurseForge 未接入），选它等于「全部」
+        
         fSource.valueProperty().addListener((o, a, b) -> {
         });
 
@@ -1018,8 +993,8 @@ public final class DownloadPage {
 
         page.getChildren().addAll(titleRow, searchRow, filterBar, scroll);
 
-        // 拖拽由 MainWindow 的全局处理接管（整窗口都能拖入），
-        // 这里不再单独绑定，避免两处逻辑冲突。
+        
+        
 
         Modrinth.Category mc = switch (category) {
             case "模组" -> Modrinth.Category.MOD;
@@ -1039,7 +1014,7 @@ public final class DownloadPage {
                     if (mc == null) {
                         result = List.of();
                     } else {
-                        // 版本：筛选栏选「任意」时就按当前实例的版本收窄
+                        
                         String pickedVer = fVersion.getValue();
                         String baseVer;
                         if (pickedVer != null && !pickedVer.startsWith("任意")) {
@@ -1064,7 +1039,7 @@ public final class DownloadPage {
                         List<Modrinth.Hit> found = Modrinth.search(
                                 mc, q, baseVer, loader, tag, sort, 40);
 
-                        // 带版本过滤没结果时，放宽版本条件再搜一次
+                        
                         if (found.isEmpty() && baseVer != null) {
                             Log.info("限定 " + baseVer + " 没有结果，放宽版本条件重试");
                             found = Modrinth.search(mc, q, null, loader, tag, sort, 40);
@@ -1097,16 +1072,16 @@ public final class DownloadPage {
         searchBtn.setOnAction(e -> doSearch.run());
         search.setOnAction(e -> doSearch.run());
         refresh.setOnAction(e -> doSearch.run());
-        // 改任何一个筛选条件都立即重新搜索
+        
         for (ComboBox<String> cb : new ComboBox[]{fSource, fTag, fSort, fVersion, fLoader}) {
             cb.valueProperty().addListener((o, a, b) -> doSearch.run());
         }
-        Platform.runLater(doSearch);
+        pageInitialSearch.put(category, doSearch);
 
         return page;
     }
 
-    // ---------------- 筛选栏辅助 ----------------
+    
 
     private Label filterLabel(String text) {
         Label l = new Label(text);
@@ -1123,7 +1098,7 @@ public final class DownloadPage {
         return cb;
     }
 
-    /** 标签选项：Modrinth 的 categories 值 */
+    
     private String[] tagOptions(String category) {
         return switch (category) {
             case "光影包" -> new String[]{"全部", "Cartoon", "Realistic", "Fantasy",
@@ -1140,7 +1115,7 @@ public final class DownloadPage {
         };
     }
 
-    /** 加载器选项（只对模组/整合包有意义） */
+    
     private String[] loaderOptions(String category) {
         if ("模组".equals(category) || "整合包".equals(category)) {
             return new String[]{"任意", "Fabric", "Forge", "NeoForge", "Quilt"};
@@ -1148,7 +1123,7 @@ public final class DownloadPage {
         return new String[]{"任意"};
     }
 
-    /** 版本选项：常用版本 + 任意 */
+    
     private String[] versionOptions() {
         return new String[]{"任意", "1.21.4", "1.21.1", "1.21", "1.20.6", "1.20.4",
                 "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.16.5", "1.12.2"};
@@ -1178,127 +1153,12 @@ public final class DownloadPage {
         };
     }
 
-    // ---------------- 整合包导入 ----------------
-
-    /** 打开文件选择框导入本地整合包 */
-    private void doImportModpack() {
-        javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
-        fc.setTitle("选择整合包文件");
-        fc.getExtensionFilters().addAll(
-                new javafx.stage.FileChooser.ExtensionFilter(
-                        "整合包 (*.mrpack, *.zip)", "*.mrpack", "*.zip"),
-                new javafx.stage.FileChooser.ExtensionFilter("所有文件", "*.*"));
-        java.io.File file = fc.showOpenDialog(window.stage());
-        if (file != null) {
-            startModpackImport(file.toPath());
-        }
-    }
-
-    /** 开始导入整合包（后台执行，覆盖层显示进度） */
-    /** 供外部（全局拖拽）调用的公开入口 */
-    public void importModpackFromPath(java.nio.file.Path archive) {
-        if (archive == null) return;
-        String name = archive.getFileName().toString().toLowerCase();
-        if (!name.endsWith(".mrpack") && !name.endsWith(".zip")) {
-            alert(Alert.AlertType.WARNING, "只支持 .mrpack 和 .zip 格式的整合包");
-            return;
-        }
-        startModpackImport(archive);
-    }
-
-    private void startModpackImport(java.nio.file.Path archive) {
-        if (importing) {
-            alert(Alert.AlertType.INFORMATION, "已有导入任务正在进行，请稍候");
-            return;
-        }
-        importing = true;
-        final DownloadTaskManager.Task task = DownloadTaskManager.start(
-                "导入整合包: " + archive.getFileName());
-
-        // 覆盖层显示进度
-        javafx.scene.layout.BorderPane overlay = new javafx.scene.layout.BorderPane();
-        overlay.setStyle("-fx-background-color: " + Theme.BG + ";");
-
-        VBox box = new VBox(14);
-        box.setAlignment(Pos.CENTER);
-        box.setPadding(new Insets(40));
-
-        Label title = new Label("正在导入整合包");
-        title.setStyle("-fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: "
-                + Theme.PRIMARY + ";");
-
-        Label fileName = new Label(archive.getFileName().toString());
-        fileName.setStyle("-fx-font-size: 13px; -fx-text-fill: " + Theme.TEXT + ";");
-
-        javafx.scene.control.ProgressIndicator spinner =
-                new javafx.scene.control.ProgressIndicator();
-        spinner.setPrefSize(48, 48);
-
-        Label stageLabel = new Label("准备中...");
-        stageLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        stageLabel.setWrapText(true);
-        stageLabel.setMaxWidth(600);
-
-        box.getChildren().addAll(title, fileName, spinner, stageLabel);
-        overlay.setCenter(box);
-        window.showOverlay(overlay);
-
-        CompletableFuture.runAsync(() -> {
-            java.util.function.BooleanSupplier prevToken =
-                    Downloader.setCancelToken(task::isCancelled);
-            try {
-                InstanceManager im = new InstanceManager(Constants.MC_DIR);
-                String instanceId = im.importModpack(archive, s -> {
-                    DownloadTaskManager.stage(task, s);
-                    Platform.runLater(() -> stageLabel.setText(s));
-                });
-
-                DownloadTaskManager.done(task);
-                Platform.runLater(() -> {
-                    window.closeOverlay();
-                    importing = false;
-                    String display = im.displayName(instanceId);
-                    Alert a = new Alert(Alert.AlertType.INFORMATION);
-                    a.setTitle("导入成功");
-                    a.setHeaderText("整合包已导入为独立实例");
-                    a.setContentText("名称: " + display + "\n实例 ID: " + instanceId
-                            + "\n\n可以在「启动」页的「实例选择」中切换到实例。");
-                    a.initOwner(window.stage());
-                    a.showAndWait();
-                    // 自动设为当前版本
-                    config.set("current_version", instanceId).save();
-                });
-            } catch (Exception e) {
-                String detail = Downloader.describe(e);
-                DownloadTaskManager.fail(task, detail);
-                // 打印完整堆栈到日志，便于定位导入失败原因
-                Log.error("导入整合包失败: " + archive.getFileName()
-                        + " -> " + detail, e);
-                Platform.runLater(() -> {
-                    window.closeOverlay();
-                    importing = false;
-                    if (task.isCancelled()) {
-                        alert(Alert.AlertType.INFORMATION, "导入已取消");
-                    } else {
-                        alert(Alert.AlertType.ERROR,
-                                "导入失败:\n" + detail
-                                + "\n\n详细信息已写入日志:\n" + Constants.LOG_FILE);
-                    }
-                });
-            } finally {
-                Downloader.setCancelToken(prevToken);
-            }
-        });
-    }
-
-    private volatile boolean importing = false;
-
     private HBox makeModRow(Modrinth.Hit hit, String category) {
         HBox card = new HBox(12);
         card.getStyleClass().add("mod-card");
         card.setAlignment(Pos.CENTER_LEFT);
 
-        // 图标容器：固定 48x48，带圆角裁剪，图片等比缩放居中
+        
         StackPane iconBox = new StackPane();
         iconBox.setPrefSize(48, 48);
         iconBox.setMinSize(48, 48);
@@ -1313,7 +1173,7 @@ public final class DownloadPage {
             CompletableFuture.runAsync(() -> {
                 boolean acquired = false;
                 try {
-                    // 限制同时加载的图标数，避免一次搜索就把连接打满
+                    
                     IMG_SLOTS.acquire();
                     acquired = true;
 
@@ -1351,9 +1211,16 @@ public final class DownloadPage {
 
         VBox info = new VBox(3);
         HBox.setHgrow(info, Priority.ALWAYS);
-        info.setMinWidth(0);        // 允许压缩，避免把按钮挤没
-        Label name = new Label(hit.title());
+        info.setMinWidth(0);        
+        Label name = new Label(McModSearch.displayTitle(hit.slug(), hit.title()));
         name.getStyleClass().add("mod-title");
+        if (McModSearch.localChinese(hit.slug(), hit.title()) == null) {
+            McModSearch.enrichAsync(hit.slug(), hit.title(), cn -> Platform.runLater(() -> {
+                if (name.getScene() != null) {
+                    name.setText(cn + "|" + hit.title());
+                }
+            }));
+        }
         Label desc = new Label(hit.description());
         desc.getStyleClass().add("mod-desc");
         desc.setWrapText(true);
@@ -1361,7 +1228,7 @@ public final class DownloadPage {
         Label meta = new Label("⬇ " + Modrinth.formatDownloads(hit.downloads()));
         meta.getStyleClass().add("muted");
         info.getChildren().addAll(name, desc, meta);
-        // 点击图标/名称/简介也能打开资源详情（查看全部支持版本）
+        
         iconBox.setCursor(javafx.scene.Cursor.HAND);
         info.setCursor(javafx.scene.Cursor.HAND);
         iconBox.setOnMouseClicked(e -> doDownloadMod(hit, category));
@@ -1370,7 +1237,7 @@ public final class DownloadPage {
         Button action = new Button("下载");
         action.getStyleClass().add("btn-primary");
         action.setStyle("-fx-padding: 5 16 5 16;");
-        // 固定最小宽度，避免被文字区域挤压成 "..." 省略号
+        
         action.setMinWidth(76);
         action.setPrefWidth(76);
         action.setMaxWidth(76);
@@ -1380,27 +1247,15 @@ public final class DownloadPage {
         return card;
     }
 
-    /**
-     * 判断解析出的版本号像不像一个 Minecraft 版本。
-     *
-     * <p>Minecraft 的版本号有好几种形态，不能只认 {@code 1.21.1}：</p>
-     * <ul>
-     *   <li>正式版：{@code 1.21.1}、{@code 1.20}</li>
-     *   <li>快照：{@code 24w14a}、{@code 20w14a}</li>
-     *   <li>愚人节/特殊版：{@code 20w14infinite}、{@code 23w13a_or_b}、
-     *       {@code 22w13oneblockatatime}</li>
-     *   <li>预发布：{@code 1.21-pre1}、{@code 1.21.4-rc1}</li>
-     * </ul>
-     *
-     * <p>原来只认 {@code 数字.数字}，把 {@code 20w14infinite} 判成非法，
-     * 导致搜索结果被强制放宽、版本过滤失效。</p>
-     */
+    
+
+
     private static boolean isPlausibleMcVersion(String v) {
         if (v == null || v.isBlank()) return false;
         String s = v.trim();
         if (s.length() > 40) return false;
 
-        // 加载器/整合包 ID 不是 MC 版本，拿去做过滤只会得到空结果
+        
         String low = s.toLowerCase();
         if (low.contains("forge") || low.contains("loader")
                 || low.contains("fabric") || low.contains("quilt")
@@ -1408,14 +1263,14 @@ public final class DownloadPage {
             return false;
         }
 
-        // 正式版：1.21.1 / 1.20 / 1.21-pre1 / 1.21.4-rc1
+        
         if (s.matches("^\\d+\\.\\d+(\\.\\d+)?([-+][0-9A-Za-z._-]+)?$")) return true;
 
-        // 快照和愚人节版：24w14a、20w14infinite、23w13a_or_b、22w13oneblockatatime
-        // 形如「两位年份 + w + 两位周数 + 后缀」
+        
+        
         if (s.matches("^\\d{2}w\\d{2}[0-9A-Za-z_.-]*$")) return true;
 
-        // 极早期版本：a1.2.6、b1.7.3、rd-132211、c0.30_01c
+        
         if (s.matches("^(a|b|c|rd-|inf-)[0-9][0-9A-Za-z._-]*$")) return true;
 
         return false;
@@ -1425,34 +1280,24 @@ public final class DownloadPage {
         showVersionChoice(hit, category);
     }
 
-    // ---------------- 版本选择 + 按类型安装 ----------------
+    
 
-    /**
-     * 弹出「版本选择页」：先让用户选目标版本，再下载。
-     *
-     * <p>下载页的五类内容（模组/整合包/数据包/资源包/光影包）都走这里。</p>
-     */
+    
+
+
     private void showVersionChoice(Modrinth.Hit hit, String category) {
-        // 资源下载详情：列出项目支持的全部版本（不只已安装版本），
-        // 支持快照版分类和系统另存为对话框；
-        // 模组 / 整合包 / 数据包 / 资源包 / 光影包统一走这里
+        
+        
+        
         ResourceDetailPage detail = new ResourceDetailPage(
                 window, config, hit, category, () -> showCategory(category));
         contentArea.getChildren().setAll(detail.root());
         com.simplemc.launcher.ui.UiAnimations.fadeSlideIn(detail.root(), 8, 180);
     }
 
-    /**
-     * 把内容下载到指定版本的对应目录。
-     *
-     * <p>目录约定（版本隔离）：</p>
-     * <ul>
-     *   <li>模组 → {@code versions/<id>/mods}</li>
-     *   <li>资源包 → {@code versions/<id>/resourcepacks}</li>
-     *   <li>光影包 → {@code versions/<id>/shaderpacks}</li>
-     *   <li>数据包 → 让用户选具体世界目录</li>
-     * </ul>
-     */
+    
+
+
     private void doDownloadToVersion(Modrinth.Hit hit, String category, String versionId) {
         final DownloadTaskManager.Task task = DownloadTaskManager.start(
                 category + "下载: " + hit.title());
@@ -1467,13 +1312,13 @@ public final class DownloadPage {
                 String baseVer = InstancePaths.baseVersionOf(versionId);
                 String loader = InstancePaths.loaderOf(versionId);
 
-                // 资源包/光影包与原版无关，不需要按加载器过滤
+                
                 String loaderFilter = switch (category) {
                     case "资源包", "光影包", "数据包" -> null;
                     default -> loader.isBlank() ? null : loader;
                 };
                 String versionFilter = switch (category) {
-                    case "光影包" -> null;      // 光影包不限制游戏版本
+                    case "光影包" -> null;      
                     default -> baseVer;
                 };
 
@@ -1486,7 +1331,7 @@ public final class DownloadPage {
                     return;
                 }
 
-                // 数据包：需要用户选目标世界
+                
                 Path dest;
                 if ("数据包".equals(category)) {
                     Path worldDir = chooseWorldDir(versionId);
@@ -1546,7 +1391,7 @@ public final class DownloadPage {
         });
     }
 
-    /** 让用户选择一个世界目录（数据包要装到世界的 datapacks 里） */
+    
     private Path chooseWorldDir(String versionId) {
         Path[] result = new Path[1];
         java.util.concurrent.CountDownLatch latch =
@@ -1554,7 +1399,7 @@ public final class DownloadPage {
 
         Platform.runLater(() -> {
             try {
-                // 优先列出版本目录下的 saves，其次 .minecraft/saves
+                
                 List<Path> worlds = new ArrayList<>();
                 Path iso = InstancePaths.versionDir(versionId).resolve("saves");
                 Path shared = Constants.MC_DIR.resolve("saves");
@@ -1572,7 +1417,7 @@ public final class DownloadPage {
                     return;
                 }
 
-                // 用覆盖层让用户选
+                
                 javafx.scene.layout.BorderPane overlay =
                         new javafx.scene.layout.BorderPane();
                 overlay.setStyle("-fx-background-color: " + Theme.BG + ";");
@@ -1641,7 +1486,7 @@ public final class DownloadPage {
         });
 
         try {
-            // 最多等 3 分钟（用户可能在慢慢选）
+            
             if (!latch.await(3, java.util.concurrent.TimeUnit.MINUTES)) {
                 return null;
             }
@@ -1652,154 +1497,33 @@ public final class DownloadPage {
         return result[0];
     }
 
-    /**
-     * 整合包：按项目自身的依赖装成一个独立实例。
-     *
-     * <p>与「导入本地整合包」不同，这里走 Modrinth 在线安装：
-     * 先确定项目声明的 MC 版本与加载器，再创建实例。</p>
-     */
-    private void doInstallModpack(Modrinth.Hit hit) {
-        CompletableFuture.runAsync(() -> {
-            try {
-                Platform.runLater(() -> window.setProgress(
-                        "获取 " + hit.title() + " 的版本信息...", 0.2, ""));
+    
 
-                // 取最新版本，读出它声明的 MC 版本与加载器
-                var versions = Modrinth.versions(hit.slug());
-                if (!versions.isArray() || versions.isEmpty()) {
-                    Platform.runLater(() -> alert(Alert.AlertType.WARNING,
-                            "该项目没有可用版本"));
-                    return;
-                }
-                var first = versions.path(0);
-                String mcVer = "";
-                var gv = first.path("game_versions");
-                if (gv.isArray() && gv.size() > 0) mcVer = gv.path(0).asText("");
-                String loader = "";
-                var ls = first.path("loaders");
-                if (ls.isArray()) {
-                    for (var l : ls) {
-                        String s = l.asText("").toLowerCase();
-                        if (!s.isBlank() && !"minecraft".equals(s)) {
-                            loader = s;
-                            break;
-                        }
-                    }
-                }
-                if (mcVer.isBlank()) {
-                    Platform.runLater(() -> alert(Alert.AlertType.WARNING,
-                            "无法确定整合包所需的 Minecraft 版本"));
-                    return;
-                }
+    
 
-                final String fMc = mcVer;
-                final String fLoader = loader;
-                Platform.runLater(() -> {
-                    Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
-                    confirm.setTitle("安装整合包");
-                    confirm.setHeaderText(hit.title());
-                    confirm.setContentText("将安装为独立实例：\n"
-                            + "  Minecraft " + fMc
-                            + (fLoader.isBlank() ? "" : "\n  加载器 " + fLoader)
-                            + "\n\n继续？");
-                    confirm.initOwner(window.stage());
-                    confirm.showAndWait().ifPresent(bt -> {
-                        if (bt == javafx.scene.control.ButtonType.OK) {
-                            installModpackInstance(hit, fMc, fLoader);
-                        }
-                    });
-                });
-            } catch (Exception e) {
-                Log.error("整合包信息获取失败", e);
-                Platform.runLater(() -> alert(Alert.AlertType.ERROR,
-                        "获取整合包信息失败:\n" + e.getMessage()));
-            }
-        });
-    }
 
-    /** 真正创建整合包实例 */
-    private void installModpackInstance(Modrinth.Hit hit, String mcVer, String loader) {
-        final DownloadTaskManager.Task task =
-                DownloadTaskManager.start("安装整合包: " + hit.title());
-        CompletableFuture.runAsync(() -> {
-            java.util.concurrent.atomic.AtomicInteger step =
-                    new java.util.concurrent.atomic.AtomicInteger(0);
-            java.util.function.BooleanSupplier prevToken =
-                    Downloader.setCancelToken(task::isCancelled);
-            try {
-                DownloadTaskManager.stage(task, "安装基础版本 " + mcVer + "...");
-                Platform.runLater(() -> window.setProgress(
-                        "安装基础版本 " + mcVer + "...", 0.1, ""));
-
-                InstanceManager im = new InstanceManager(Constants.MC_DIR);
-                // 安装基础版本 + 加载器
-                String baseId = im.installBase(mcVer, loader, "", s -> {
-                    DownloadTaskManager.stage(task, s);
-                    int st = step.incrementAndGet();
-                    Platform.runLater(() -> window.setProgress(s,
-                            Math.min(0.85, 0.1 + st * 0.05), ""));
-                });
-
-                DownloadTaskManager.stage(task, "创建整合包实例...");
-                Platform.runLater(() -> window.setProgress(
-                        "创建整合包实例...", 0.88, ""));
-                String instanceId = im.createInstance(baseId, hit.title(), loader);
-
-                DownloadTaskManager.done(task);
-                Platform.runLater(() -> {
-                    window.setProgress("整合包安装完成: " + instanceId, 1.0, "100%");
-                    alert(Alert.AlertType.INFORMATION,
-                            "整合包已安装为独立实例：\n" + instanceId
-                            + "\n\n可到「启动」页的「实例选择」中切换。");
-                });
-                Log.info("整合包实例已创建: " + instanceId);
-            } catch (Exception e) {
-                DownloadTaskManager.fail(task, e.getMessage());
-                Log.error("整合包安装失败", e);
-                Platform.runLater(() -> {
-                    if (task.isCancelled()) {
-                        window.setProgress("整合包安装已取消", 0, "0%");
-                        alert(Alert.AlertType.INFORMATION, "整合包安装已取消");
-                    } else {
-                        window.setProgress("安装失败", 0, "0%");
-                        alert(Alert.AlertType.ERROR, "整合包安装失败:\n" + e.getMessage());
-                    }
-                });
-            } finally {
-                Downloader.setCancelToken(prevToken);
-            }
-        });
-    }
-
-    // ---------------- 图标辅助 ----------------
-
-    /**
-     * 共享的 HttpClient。
-     *
-     * <p>原来每个图标都新建一个 HttpClient —— 一次搜索 20 条结果就是
-     * 20 个客户端、20 条连接池，CDN 很容易回 429 直接失败。
-     * 复用一个客户端就能保持长连接、少握手。</p>
-     */
     private static final java.net.http.HttpClient IMG_CLIENT =
             java.net.http.HttpClient.newBuilder()
                     .connectTimeout(java.time.Duration.ofSeconds(8))
                     .followRedirects(java.net.http.HttpClient.Redirect.ALWAYS)
                     .build();
 
-    /** 同时最多加载几张图，避免一次性打爆网络 */
+    
     private static final java.util.concurrent.Semaphore IMG_SLOTS =
             new java.util.concurrent.Semaphore(6);
 
-    /**
-     * 图标缓存（URL → 已解码好的 Image）。
-     *
-     * <p>翻页、重新搜索、切换分类都会重复请求同一批图标，
-     * 缓存后就不用再下载，也不用再起 Python 转 WebP。</p>
-     */
+    
+
+
     private static final java.util.Map<String, javafx.scene.image.Image> IMG_CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** 磁盘缓存目录：WebP 转好的 PNG 存一份，重启也不用再转 */
+    private static void cacheIcon(String url, javafx.scene.image.Image img) {
+        if (IMG_CACHE.size() > 320) IMG_CACHE.clear();
+        IMG_CACHE.put(url, img);
+    }
+
+    
     private static java.nio.file.Path iconCacheDir() {
         java.nio.file.Path p = com.simplemc.launcher.util.Constants.DATA_DIR
                 .resolve("cache").resolve("icons");
@@ -1822,7 +1546,7 @@ public final class DownloadPage {
         }
     }
 
-    /** 下载图片字节（带 UA，跟随重定向，复用连接，失败重试一次） */
+    
     private static byte[] loadImageBytes(String url) {
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
@@ -1835,7 +1559,7 @@ public final class DownloadPage {
                         IMG_CLIENT.send(req, java.net.http.HttpResponse.BodyHandlers.ofByteArray());
                 if (resp.statusCode() == 200) return resp.body();
                 if (resp.statusCode() == 429 || resp.statusCode() >= 500) {
-                    // 被限流或服务端抖动，等一下再试
+                    
                     Thread.sleep(400L * (attempt + 1));
                     continue;
                 }
@@ -1856,55 +1580,48 @@ public final class DownloadPage {
         return null;
     }
 
-    /**
-     * 把图标字节变成可直接用的 Image，带两级缓存。
-     *
-     * <p>Modrinth 的图标是 WebP，JavaFX 不认，要靠 Python + Pillow 转 PNG。
-     * 起 Python 进程很贵，所以：</p>
-     * <ol>
-     *   <li>内存缓存：同一 URL 只解码一次</li>
-     *   <li>磁盘缓存：转好的 PNG 存到 cache/icons，下次启动直接用</li>
-     * </ol>
-     */
+    
+
+
     private static javafx.scene.image.Image decodeIcon(String url, byte[] data) {
         javafx.scene.image.Image cached = IMG_CACHE.get(url);
         if (cached != null) return cached;
 
         java.nio.file.Path pngFile = iconCacheDir().resolve(urlHash(url) + ".png");
 
-        // 1. 磁盘上已有转换结果，直接用
+        
         try {
             if (java.nio.file.Files.isRegularFile(pngFile)
                     && java.nio.file.Files.size(pngFile) > 0) {
                 javafx.scene.image.Image img = new javafx.scene.image.Image(
                         pngFile.toUri().toString(), 48, 48, true, true);
                 if (!img.isError() && img.getWidth() > 0) {
-                    IMG_CACHE.put(url, img);
+                    cacheIcon(url, img);
                     return img;
                 }
             }
         } catch (Exception ignored) {
         }
 
-        // 2. 先让 JavaFX 自己认（PNG/JPEG 图标走这条，不花 Python 进程）
+        
         javafx.scene.image.Image direct = new javafx.scene.image.Image(
                 new java.io.ByteArrayInputStream(data), 48, 48, true, true);
         if (!direct.isError() && direct.getWidth() > 0) {
-            IMG_CACHE.put(url, direct);
+            cacheIcon(url, direct);
             return direct;
         }
 
-        // 3. WebP：先用纯 Java 解码（不依赖 Python/Pillow）
+        
         if (com.simplemc.launcher.util.WebpDecoder.isWebp(data)) {
             javafx.scene.image.Image webp =
                     com.simplemc.launcher.util.WebpDecoder.decode(data, 48);
             if (webp != null) {
-                IMG_CACHE.put(url, webp);
+                cacheIcon(url, webp);
                 return webp;
             }
         }
 
-        // 4. 其它格式兜底：用 Python 转 PNG
+        
         byte[] png = com.simplemc.launcher.util.PyBridge.decodeWebp(data, 48);
         if (png == null || png.length == 0) {
             Log.warn("WebP 转换失败: " + url);
@@ -1916,7 +1633,7 @@ public final class DownloadPage {
             Log.warn("转换后的图标仍无法解码: " + url);
             return null;
         }
-        IMG_CACHE.put(url, img);
+        cacheIcon(url, img);
         try {
             java.nio.file.Files.write(pngFile, png);
         } catch (Exception ignored) {
@@ -1924,13 +1641,9 @@ public final class DownloadPage {
         return img;
     }
 
-    /**
-     * 把 Image 存成 PNG 缓存。
-     *
-     * <p>只走「ImageIO + 手写 PNG」不现实，所以这里不依赖 javafx.swing：
-     * 需要落盘的场景只有 WebP 转换那一支，那边直接写原始 PNG 字节，
-     * 这个方法留给已经是 PNG/JPEG 的图省一次转换。</p>
-     */
+    
+
+
     private static void saveRaw(byte[] data, java.nio.file.Path dest) {
         try {
             java.nio.file.Files.write(dest, data);

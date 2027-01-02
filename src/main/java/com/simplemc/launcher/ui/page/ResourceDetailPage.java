@@ -1,6 +1,7 @@
 package com.simplemc.launcher.ui.page;
 
 import com.simplemc.launcher.core.DownloadTaskManager;
+import com.simplemc.launcher.core.McModSearch;
 import com.simplemc.launcher.core.Modrinth;
 import com.simplemc.launcher.ui.MainWindow;
 import com.simplemc.launcher.ui.Theme;
@@ -45,13 +46,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 
-/**
- * 资源下载详情页：点击模组 / 整合包 / 数据包 / 资源包 / 光影包后打开。
- *
- * <p>列出项目支持的全部游戏版本（不只已安装的版本），按「游戏版本系列」筛选，
- * 有快照版本时额外提供「快照版」分类；版本列表按具体 MC 版本分组，可折叠/展开。
- * 点击某个版本的「下载」后弹出系统另存为对话框，保存到用户选择的位置。</p>
- */
+
 public final class ResourceDetailPage {
 
     private final MainWindow window;
@@ -93,12 +88,12 @@ public final class ResourceDetailPage {
         return root;
     }
 
-    // ---------------- 界面 ----------------
+    
 
     private void build() {
         root.setPadding(new Insets(0, 0, 12, 0));
 
-        // 顶部：返回 + 标题
+        
         HBox top = new HBox(8);
         top.setAlignment(Pos.CENTER_LEFT);
         Button back = new Button();
@@ -106,7 +101,8 @@ public final class ResourceDetailPage {
         back.setStyle("-fx-background-color: transparent; -fx-cursor: hand; -fx-padding: 0 4 0 0;");
         back.setTooltip(new javafx.scene.control.Tooltip("返回"));
         back.setOnAction(e -> onBack.run());
-        Label title = new Label("资源下载 - " + hit.title());
+        final String displayTitle = McModSearch.displayTitle(hit.slug(), hit.title());
+        Label title = new Label("资源下载 - " + displayTitle);
         title.setStyle("-fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: "
                 + Theme.TEXT + ";");
         Label catChip = new Label(category);
@@ -114,7 +110,7 @@ public final class ResourceDetailPage {
                 + "-fx-background-radius: 999; -fx-padding: 3 12 3 12; -fx-font-size: 12px;");
         top.getChildren().addAll(back, title, spacer(), catChip);
 
-        // 项目信息卡
+        
         StackPane iconBox = new StackPane();
         iconBox.setPrefSize(64, 64);
         iconBox.setMinSize(64, 64);
@@ -142,7 +138,7 @@ public final class ResourceDetailPage {
             });
         }
 
-        Label name = new Label(hit.title());
+        Label name = new Label(displayTitle);
         name.setStyle("-fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: "
                 + Theme.TEXT + ";");
         Label desc = new Label(hit.description());
@@ -172,7 +168,7 @@ public final class ResourceDetailPage {
         infoCard.setStyle("-fx-background-color: white; -fx-background-radius: 10;"
                 + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 10;");
 
-        // 筛选卡
+        
         Label gameTitle = smallLabel("游戏版本：");
         for (Node n : new Node[]{gameTitle, gameChips, loaderTitle, loaderChips}) {
             if (n instanceof Region r) r.setMaxWidth(Double.MAX_VALUE);
@@ -185,7 +181,7 @@ public final class ResourceDetailPage {
                 + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 10;");
         loaderTitle.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
 
-        // 状态行
+        
         status.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         status.setWrapText(true);
         retry.getStyleClass().add("btn-default");
@@ -196,7 +192,7 @@ public final class ResourceDetailPage {
         HBox statusRow = new HBox(8, status, retry);
         statusRow.setAlignment(Pos.CENTER_LEFT);
 
-        // 版本分组列表
+        
         groupsBox.setPadding(new Insets(0, 4, 8, 0));
         ScrollPane scroll = new ScrollPane(groupsBox);
         scroll.setFitToWidth(true);
@@ -269,7 +265,7 @@ public final class ResourceDetailPage {
         map.forEach((key, b) -> b.setStyle(chipStyle(key.equals(selected))));
     }
 
-    // ---------------- 加载 ----------------
+    
 
     private void load() {
         status.setText("正在加载版本列表...");
@@ -311,7 +307,7 @@ public final class ResourceDetailPage {
         status.setVisible(false);
         status.setManaged(false);
 
-        // 加载器集合
+        
         LinkedHashSet<String> loaderSet = new LinkedHashSet<>();
         for (Modrinth.ProjectVersion v : versions) {
             for (String l : v.loaders()) {
@@ -325,7 +321,7 @@ public final class ResourceDetailPage {
                 loaders.stream().map(ResourceDetailPage::loaderLabel).toList()))
                 + "  ·  共 " + versions.size() + " 个版本");
 
-        // 游戏版本系列（按正常发布版本收集，快照单独一个分类）
+        
         LinkedHashSet<String> seriesSet = new LinkedHashSet<>();
         boolean hasSnapshot = false;
         for (Modrinth.ProjectVersion v : versions) {
@@ -395,7 +391,7 @@ public final class ResourceDetailPage {
         loaderChips.getChildren().add(b);
     }
 
-    // ---------------- 版本分组 ----------------
+    
 
     private void rebuildGroups() {
         groupsBox.getChildren().clear();
@@ -425,7 +421,7 @@ public final class ResourceDetailPage {
             return;
         }
         List<String> keys = new ArrayList<>(grouped.keySet());
-        // 正式版按版本号从新到旧；快照版保持 Modrinth 返回顺序（最新在前）
+        
         if (!"快照版".equals(selectedSeries)) keys.sort((a, b) -> compareGameVersions(b, a));
         if (autoExpandNext && keys.stream().noneMatch(expandedGroups::contains)) {
             expandedGroups.add(keys.get(0));
@@ -510,7 +506,7 @@ public final class ResourceDetailPage {
         return v.file() == null ? "未知版本" : v.file().filename();
     }
 
-    // ---------------- 另存为 + 下载 ----------------
+    
 
     private void chooseSaveAndDownload(Modrinth.ProjectVersion version) {
         Modrinth.FileEntry file = version.file();
@@ -544,7 +540,7 @@ public final class ResourceDetailPage {
         downloadToPath(version, file, dest);
     }
 
-    /** 设置系统另存为对话框（JavaFX 在 Windows / macOS / Linux 都使用系统原生对话框） */
+    
     private static void setupSaveFileChooser(FileChooser fc, String category) {
         fc.setTitle("选择保存位置");
         fc.getExtensionFilters().clear();
@@ -601,7 +597,7 @@ public final class ResourceDetailPage {
         return null;
     }
 
-    /** 下载到用户选择的位置（与资源下载页其它下载一样进入任务管理、可取消） */
+    
     private void downloadToPath(Modrinth.ProjectVersion version, Modrinth.FileEntry file, Path dest) {
         final DownloadTaskManager.Task task =
                 DownloadTaskManager.start(category + "下载: " + hit.title());
@@ -644,9 +640,9 @@ public final class ResourceDetailPage {
         });
     }
 
-    // ---------------- 版本判断 / 排序 / 格式化 ----------------
+    
 
-    /** 快照 / 预发布 / 候选版本（专门归到「快照版」分类） */
+    
     private static boolean isSnapshotGameVersion(String v) {
         if (v == null || v.isBlank()) return false;
         String s = v.trim().toLowerCase();
@@ -654,7 +650,7 @@ public final class ResourceDetailPage {
         return s.contains("-pre") || s.contains("-rc") || s.contains("-snapshot");
     }
 
-    /** 项目版本的主要游戏版本：优先第一个正式版，否则第一个快照 */
+    
     private static String primaryGameVersion(Modrinth.ProjectVersion v) {
         String first = v.gameVersions().isEmpty() ? "" : v.gameVersions().get(0);
         return first;
@@ -674,7 +670,7 @@ public final class ResourceDetailPage {
         return "";
     }
 
-    /** "1.21.1" → "1.21"，"26.4.1" → "26.4" */
+    
     private static String seriesOf(String v) {
         if (v == null) return "";
         String[] p = v.trim().split("\\.");

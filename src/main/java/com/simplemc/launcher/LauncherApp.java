@@ -12,14 +12,12 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.stage.Stage;
 
-/**
- * 程序入口。
- */
+
 public class LauncherApp extends Application {
 
     private Config config;
 
-    /** 目录自检结果（供界面提示用） */
+    
     private com.simplemc.launcher.core.DirRepair.Result repairResult;
     private MainWindow window;
 
@@ -36,10 +34,10 @@ public class LauncherApp extends Application {
         Constants.ensureDirectories();
         config = new Config();
 
-        // 应用代理设置：下载器与 NeoForge/Forge 安装器都会用到
+        
         com.simplemc.launcher.util.ProxyUtil.applyFromConfig(config);
 
-        // 应用已保存的下载线程数
+        
         String savedThreads = config.getString("download_threads");
         int threads = 8;
         if (savedThreads != null && !savedThreads.isBlank()) {
@@ -52,7 +50,7 @@ public class LauncherApp extends Application {
         Log.info("启动日志: 下载线程数=" + threads
                 + (Constants.useRoundedCorners() ? ", 圆角界面" : ", 直角界面"));
 
-        // 后台清理过期的分片缓存（超过 7 天没动过的下载残留）
+        
         new Thread(() -> {
             try {
                 Thread.sleep(5000);
@@ -60,22 +58,22 @@ public class LauncherApp extends Application {
             } catch (Exception ignored) {
             }
         }, "parts-cleanup").start();
-        // 目录完整性自检：补回被误删的 .minecraft 及其子目录
+        
         this.repairResult = com.simplemc.launcher.core.DirRepair.checkAndRepair();
 
-        // 不再有启动闪屏，直接构建主窗口
+        
         buildMain(primaryStage);
     }
 
     private void buildMain(Stage stage) {
         try {
-            // 配色必须在创建窗口之前应用（样式表在窗口构建时生成）
+            
             config = new Config();
             String savedColor = config.getString("theme_primary");
             if (com.simplemc.launcher.ui.Theme.normalizeHex(savedColor)) {
                 com.simplemc.launcher.ui.Theme.applyPrimary(savedColor);
             } else {
-                // 兼容旧版存的主题 id
+                
                 com.simplemc.launcher.ui.Theme.applyScheme(
                         config.getString("theme_scheme"));
             }
@@ -84,7 +82,7 @@ public class LauncherApp extends Application {
 
             window = new MainWindow(stage);
 
-            // 换配色时实时重建页面（页面里很多颜色是创建时取的值）
+            
             window.setOnThemeChanged(() -> {
                 try {
                     rebuildPages(stage);
@@ -93,8 +91,8 @@ public class LauncherApp extends Application {
                 }
             });
 
-            // 先把窗口显示出来，让用户立刻看到界面，
-            // 页面内容随后再填（构建页面涉及本地扫描，需要一点时间）。
+            
+            
             window.show();
 
             Platform.runLater(() -> {
@@ -116,34 +114,28 @@ public class LauncherApp extends Application {
         }
     }
 
-    /**
-     * 配色改变后重建界面。
-     *
-     * <p>先清空已注册的页面和导航按钮，再走一遍 buildPages；
-     * 这样页面里那些用 Theme 生成的 inline 颜色也会跟着更新。</p>
-     */
+    
+
+
     private void rebuildPages(Stage stage) {
         String keep = window.currentPage();
         window.clearPages();
         buildPages(stage, keep.isBlank() ? "设置" : keep);
     }
 
-    /** 构建各页面并切到首页 */
+    
     private void buildPages(Stage stage) {
         buildPages(stage, "启动");
     }
 
-    /**
-     * 构建各页面并切到初始页面。
-     *
-     * <p>页面按帧分开建：每页构造都要扫描目录、建大量控件，
-     * 一次全建完会卡住刚显示的界面、点按钮没反应。</p>
-     */
+    
+
+
     private void buildPages(Stage stage, String initialPage) {
         HomePage home = new HomePage(window, config);
         window.addPage("启动", () -> {
             window.contentHost().getChildren().setAll(home.root());
-            // 安装/下载完成、实例改名后再回到启动页时，版本标签要跟着刷新
+            
             home.refreshOnShow();
         });
         window.switchTo("启动");
@@ -157,8 +149,6 @@ public class LauncherApp extends Application {
                 window.contentHost().getChildren().setAll(download.root());
                 download.playNavIntro();
             });
-            // 全窗口拖拽导入整合包：拖到任意页面都能导入
-            window.setModpackDropHandler(download::importModpackFromPath);
         } catch (Exception e) {
             Log.error("构建下载页失败", e);
         }
@@ -205,7 +195,7 @@ public class LauncherApp extends Application {
         }
         Log.info("界面加载完成");
 
-        // 后台自动检查更新
+        
         if (config.getBoolean("auto_check_update")) {
             new Thread(() -> {
                 try {
@@ -242,7 +232,7 @@ public class LauncherApp extends Application {
         }
     }
 
-    /** 下载并应用启动器更新（启动时弹窗点「更新」直接走这里） */
+    
     private void downloadAndApplyUpdate(Stage stage,
                                         com.simplemc.launcher.core.UpdateManager.CheckResult r) {
         com.simplemc.launcher.util.Log.info("开始下载启动器更新: " + r.latestVersion());
@@ -273,7 +263,7 @@ public class LauncherApp extends Application {
                     window.setProgress("正在应用更新...", 0.97, "");
                     try {
                         com.simplemc.launcher.core.UpdateManager.applyAndRestart(file);
-                        // 让界面提示一下再退出；更新脚本会等这个进程结束
+                        
                         new Thread(() -> {
                             try {
                                 Thread.sleep(700);

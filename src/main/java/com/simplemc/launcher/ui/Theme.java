@@ -2,31 +2,29 @@ package com.simplemc.launcher.ui;
 
 import javafx.scene.paint.Color;
 
-/**
- * 界面配色与尺寸常量（与 Python 版保持一致）。
- */
+
 public final class Theme {
 
     private Theme() {}
 
-    // 主色
-    // 配色方案可调（设置里的「界面配色」），所以这几个不是 final
+    
+    
     public static String PRIMARY = "#3572b0";
     public static String PRIMARY_HOVER = "#2a5d94";
     public static String PRIMARY_LIGHT = "#4a8ad4";
 
-    // 背景
+    
     public static String BG = "#f0f4f8";
     public static final String WHITE = "#ffffff";
     public static final String SIDEBAR = "#ffffff";
 
-    // 文字
+    
     public static final String TEXT = "#1a202c";
     public static final String TEXT_MUTED = "#6b7684";
     public static final String TEXT_ON_PRIMARY = "#ffffff";
     public static final String TEXT_ON_PRIMARY_DIM = "#dce8f5";
 
-    // 状态
+    
     public static final String SUCCESS = "#2FA84F";
     public static final String DANGER = "#c94f4f";
     public static final String DANGER_HOVER = "#a83c3c";
@@ -34,15 +32,14 @@ public final class Theme {
     public static final String GRAY_BTN = "#9aa0a6";
     public static final String GRAY_HOVER = "#7d8388";
 
-    // 边框
+    
     public static final String BORDER = "#d8dee6";
     public static final String BORDER_LIGHT = "#e8edf2";
 
-    // 圆角
-    /**
-     * 圆角半径。
-     * Windows 10 用直角（0）；Windows 11 / macOS / Linux 用圆角。
-     */
+    
+    
+
+
     public static final boolean ROUNDED =
             com.simplemc.launcher.util.Constants.useRoundedCorners();
     public static final double RADIUS = ROUNDED ? 8 : 0;
@@ -52,7 +49,7 @@ public final class Theme {
         return Color.web(hex);
     }
 
-    /** 主样式表（内联，避免外部资源找不到） */
+    
     private static final String CSS_TEMPLATE = """
         .root {
             -fx-font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif;
@@ -378,10 +375,10 @@ public final class Theme {
         """;
 
 
-    /** 当前配色方案的 id */
+    
     private static String currentScheme = "blue";
 
-    /** 可选的界面配色：id / 名称 / 主色 / 悬停色 / 亮色 / 背景色 */
+    
     public static final String[][] SCHEMES = {
             {"blue",   "经典蓝", "#3572b0", "#2a5d94", "#4a8ad4", "#f0f4f8"},
             {"green",  "森林绿", "#2f7d4f", "#256340", "#49a06a", "#eff6f1"},
@@ -391,9 +388,9 @@ public final class Theme {
             {"dark",   "暗夜蓝", "#3b6fb5", "#2d5590", "#5c8fd0", "#101722"},
     };
 
-    /**
-     * 应用配色方案。必须在创建界面之前调用。
-     */
+    
+
+
     public static void applyScheme(String id) {
         String[] picked = SCHEMES[0];
         if (id != null) {
@@ -408,12 +405,9 @@ public final class Theme {
         BG = picked[5];
     }
 
-    /**
-     * 调色板：{@code "#RRGGBB 名称"}。
-     *
-     * <p>设置页直接按这个字符串显示和选择，格式就是用户要求的
-     * 「#000000 黑色」。</p>
-     */
+    
+
+
     public static final String[] PALETTE = {
             "#000000 黑色", "#FFFFFF 白色", "#6b7684 灰色",
             "#3572b0 经典蓝", "#3b6fb5 暗夜蓝", "#1e88e5 天蓝",
@@ -424,7 +418,7 @@ public final class Theme {
             "#6b46c1 紫罗兰", "#3949ab 靛蓝", "#6d4c41 棕色",
     };
 
-    /** 取「#RRGGBB 名称」里的十六进制部分 */
+    
     public static String hexOf(String paletteEntry) {
         if (paletteEntry == null) return "#000000";
         int sp = paletteEntry.indexOf(' ');
@@ -434,19 +428,19 @@ public final class Theme {
         return normalizeHex(hex) ? hex : "#000000";
     }
 
-    /** 取「#RRGGBB 名称」里的名称部分 */
+    
     public static String nameOf(String paletteEntry) {
         if (paletteEntry == null) return "";
         int sp = paletteEntry.indexOf(' ');
         return sp > 0 ? paletteEntry.substring(sp + 1).trim() : "";
     }
 
-    /** 校验并规范成 #RRGGBB */
+    
     public static boolean normalizeHex(String hex) {
         return hex != null && hex.matches("#[0-9a-fA-F]{6}");
     }
 
-    /** 根据十六进制颜色找调色板里的名字；找不到返回空串 */
+    
     public static String paletteName(String hex) {
         if (hex == null) return "";
         for (String p : PALETTE) {
@@ -455,12 +449,9 @@ public final class Theme {
         return "";
     }
 
-    /**
-     * 应用自定义主色，并自动推导悬停色 / 亮色 / 背景色。
-     *
-     * <p>这样用户只需要选一个颜色，其它配色自动跟着变，
-     * 不会出现「主色换了但背景还是旧的」。</p>
-     */
+    
+
+
     public static void applyPrimary(String hex) {
         if (!normalizeHex(hex)) return;
         PRIMARY = hex;
@@ -470,14 +461,14 @@ public final class Theme {
         currentScheme = hex;
     }
 
-    /** 计算「#RRGGBB 名称」字符串（给设置页显示） */
+    
     public static String entryOf(String hex) {
         if (!normalizeHex(hex)) return "#000000 黑色";
         String name = paletteName(hex);
         return hex + (name.isEmpty() ? "" : " " + name);
     }
 
-    /** 调亮/调暗：factor 正数变亮，负数变暗 */
+    
     private static String shade(String hex, double factor) {
         int r = Integer.parseInt(hex.substring(1, 3), 16);
         int g = Integer.parseInt(hex.substring(3, 5), 16);
@@ -488,7 +479,7 @@ public final class Theme {
         return String.format("#%02x%02x%02x", r, g, b);
     }
 
-    /** 把主色往白色混合，得到很淡的背景色 */
+    
     private static String tint(String hex, double white) {
         int r = Integer.parseInt(hex.substring(1, 3), 16);
         int g = Integer.parseInt(hex.substring(3, 5), 16);
@@ -507,7 +498,7 @@ public final class Theme {
         return currentScheme;
     }
 
-    /** 某个方案的显示名 */
+    
     public static String schemeName(String id) {
         for (String[] s : SCHEMES) {
             if (s[0].equalsIgnoreCase(id)) return s[1];
@@ -515,7 +506,7 @@ public final class Theme {
         return SCHEMES[0][1];
     }
 
-    /** 由显示名反查 id */
+    
     public static String schemeIdOf(String displayName) {
         for (String[] s : SCHEMES) {
             if (s[1].equals(displayName)) return s[0];
@@ -523,9 +514,9 @@ public final class Theme {
         return "blue";
     }
 
-    /**
-     * 生成样式表。每次调用都用当前颜色替换，配色切换后自动生效。
-     */
+    
+
+
     public static String css() {
         return CSS_TEMPLATE
                 .replace("%BG%", BG)

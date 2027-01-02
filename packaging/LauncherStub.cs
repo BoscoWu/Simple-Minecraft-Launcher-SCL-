@@ -75,6 +75,8 @@ static class Program
             sb.Append("-Xmx384m ");
             sb.Append("-Xms64m ");
             sb.Append("-XX:+UseSerialGC ");
+            sb.Append("-XX:MinHeapFreeRatio=10 ");
+            sb.Append("-XX:MaxHeapFreeRatio=40 ");
             sb.Append("-XX:TieredStopAtLevel=1 ");   // 少编译热点，启动更快、占内存更少
             sb.Append("-Dfile.encoding=UTF-8 ");
             sb.Append("\"-Dscl.app.dir=").Append(exeDir).Append("\" ");

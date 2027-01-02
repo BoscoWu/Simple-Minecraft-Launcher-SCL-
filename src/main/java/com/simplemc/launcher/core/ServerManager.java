@@ -18,9 +18,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/**
- * 服务器管理：安装、启动、EULA、控制台、停止、删除。
- */
+
 public final class ServerManager {
 
     public enum ServerType {
@@ -48,7 +46,7 @@ public final class ServerManager {
         this.serverRoot = serverRoot;
     }
 
-    // ---------------- 列表 ----------------
+    
 
     public List<String> listServers() {
         List<String> out = new ArrayList<>();
@@ -81,13 +79,11 @@ public final class ServerManager {
         }
     }
 
-    // ---------------- 安装 ----------------
+    
 
-    /**
-     * 安装服务端。
-     *
-     * @return 服务器 ID（目录名）
-     */
+    
+
+
     public String install(ServerType type, String mcVersion, String maxMem, String minMem,
                           Consumer<String> stage) throws Exception {
         return install(type, mcVersion, maxMem, minMem, stage, null);
@@ -104,9 +100,9 @@ public final class ServerManager {
         String jarName = type.id + "-" + mcVersion + ".jar";
         Path jarPath = dir.resolve(jarName);
 
-        // 所有服务端都走 MSL 镜像 API（v4）：
-        //   GET /download/server/{server}/{version} → { url, sha256? }
-        // 拿到的地址带校验值就校验，没有就跳过。
+        
+        
+        
         MslApi.DownloadInfo dl = MslApi.download(type.id, mcVersion);
         Log.info("MSL 服务端下载地址: " + dl.url());
         stage.accept("正在从 MSL 镜像下载 " + type.id + " " + mcVersion + " ...");
@@ -121,7 +117,7 @@ public final class ServerManager {
             Log.info("SHA256 校验通过");
         }
 
-        // 写 eula.txt（默认 false，首次启动时由界面询问）
+        
         Path eula = dir.resolve("eula.txt");
         if (!Files.isRegularFile(eula)) {
             Files.writeString(eula,
@@ -130,7 +126,7 @@ public final class ServerManager {
                     + "eula=false\n", StandardCharsets.UTF_8);
         }
 
-        // server.properties 基础配置
+        
         Path props = dir.resolve("server.properties");
         if (!Files.isRegularFile(props)) {
             Files.writeString(props,
@@ -139,7 +135,7 @@ public final class ServerManager {
                     + "level-name=world\npvp=true\n", StandardCharsets.UTF_8);
         }
 
-        // server_info.json
+        
         String info = Http.MAPPER.writeValueAsString(java.util.Map.of(
                 "type", type.id,
                 "mc_version", mcVersion,
@@ -148,7 +144,7 @@ public final class ServerManager {
                 "min_mem", minMem));
         Files.writeString(dir.resolve("server_info.json"), info, StandardCharsets.UTF_8);
 
-        // 启动脚本
+        
         writeStartScript(dir, jarName, maxMem, minMem);
 
         stage.accept("服务端安装完成: " + id);
@@ -185,7 +181,7 @@ public final class ServerManager {
             return "";
         }
     }
-    // ---------------- EULA ----------------
+    
 
     public static boolean eulaAccepted(Path serverDir) {
         Path eula = serverDir.resolve("eula.txt");
@@ -211,7 +207,7 @@ public final class ServerManager {
                 StandardCharsets.UTF_8);
     }
 
-    // ---------------- 启动 / 停止 ----------------
+    
 
     public void addLogListener(Consumer<String> l) { logListeners.add(l); }
     public void addExitListener(Runnable r) { exitListeners.add(r); }
@@ -228,7 +224,7 @@ public final class ServerManager {
 
     public String currentServerId() { return currentServerId; }
 
-    /** 启动服务器 */
+    
     public void start(String serverId, String javaBin, String maxMem, String minMem)
             throws Exception {
         Path dir = serverDir(serverId);
@@ -268,8 +264,8 @@ public final class ServerManager {
                 }
             } catch (Exception ignored) {
             } finally {
-                // 服务器关闭后写一行「服务器已关闭」到 logs/latest.log，
-                // 这样「日志」页和仪表盘的「日志输出」都能看到（包括重新打开页面时）
+                
+                
                 try {
                     long ts = System.currentTimeMillis();
                     String time = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -288,7 +284,7 @@ public final class ServerManager {
         reader.start();
     }
 
-    /** 往服务器的 logs/latest.log 追加一行（文件不存在则创建） */
+    
     private static void appendServerLogLine(Path dir, String line) {
         try {
             Path logs = dir.resolve("logs");
@@ -306,7 +302,7 @@ public final class ServerManager {
         try (var s = Files.list(dir)) {
             List<Path> jars = s.filter(p -> p.toString().endsWith(".jar"))
                     .sorted().toList();
-            // 优先不含 installer 的
+            
             for (Path j : jars) {
                 if (!j.getFileName().toString().toLowerCase().contains("installer")) {
                     return j;
@@ -318,7 +314,7 @@ public final class ServerManager {
         }
     }
 
-    /** 发送命令到服务器控制台 */
+    
     public void sendCommand(String cmd) {
         if (!isRunning()) {
             emitLog("[系统] 服务器未运行");
@@ -334,9 +330,9 @@ public final class ServerManager {
         }
     }
 
-    /**
-     * 停止服务器：先发 stop 优雅关闭，超时再强制结束进程树。
-     */
+    
+
+
     public void stop() {
         if (process == null) {
             emitLog("[系统] 没有正在运行的服务器进程");
@@ -359,14 +355,14 @@ public final class ServerManager {
         if (!graceful) {
             killTree(pid);
         }
-        // 兜底：按 jar 名清理残留
+        
         killLeftoverJava();
         process = null;
         currentJar = null;
         emitLog("[系统] 服务器已停止");
     }
 
-    /** 强制结束进程树 */
+    
     private void killTree(long pid) {
         try {
             if (isWindows()) {
@@ -388,7 +384,7 @@ public final class ServerManager {
         }
     }
 
-    /** 清理命令行中含该 jar 的残留 java 进程 */
+    
     private void killLeftoverJava() {
         if (!isWindows() || currentJar == null) return;
         String jarName = currentJar.getFileName().toString();
@@ -413,13 +409,13 @@ public final class ServerManager {
         }
     }
 
-    // ---------------- 删除 ----------------
+    
 
     public boolean delete(String serverId) {
         Path dir = serverDir(serverId);
         if (!Files.isDirectory(dir)) return false;
 
-        // 如果正在运行的是这个服务器，先停掉
+        
         if (isRunning() && serverId.equals(currentServerId)) {
             stop();
         }

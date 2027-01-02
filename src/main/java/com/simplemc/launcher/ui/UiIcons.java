@@ -7,18 +7,12 @@ import javafx.scene.shape.SVGPath;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.shape.StrokeLineJoin;
 
-/**
- * 矢量小图标（24x24 线性图标）。
- *
- * <p>之前界面里大量使用 emoji 当图标，macOS 的 JavaFX 对部分 emoji
- * （比如 ✨、🖥、🖼）渲染不出来，会显示成空白或方块。这里统一改用
- * SVGPath 绘制，三个平台表现一致。</p>
- */
+
 public final class UiIcons {
 
     private UiIcons() {}
 
-    /** 生成一个指定大小、指定颜色的图标节点（24 单位坐标系等比缩放） */
+    
     public static Node icon(String id, double size, String color) {
         SVGPath p = new SVGPath();
         p.setContent(path(id));

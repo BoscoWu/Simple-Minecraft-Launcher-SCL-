@@ -6,36 +6,21 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 单个实例的附加信息：显示名、收藏状态。
- *
- * <p>不改版本 JSON —— 那些文件可能是 PCL / HMCL 装的，
- * 动它们容易把别人的启动器搞坏。这些都记在启动器自己的配置里。</p>
- *
- * <p>存储格式（一行一条，用 {@code |} 分隔）：</p>
- * <pre>
- * instance_names  = &lt;目录&gt;|&lt;实例ID&gt;|&lt;显示名&gt;
- * instance_favs   = &lt;目录&gt;|&lt;实例ID&gt;
- * </pre>
- */
+
 public final class InstanceMeta {
 
     private static final String KEY_NAMES = "instance_names";
     private static final String KEY_FAVS = "instance_favs";
-    /** 实例级覆盖项（内存 / Java / 隔离 / 窗口标题），一行一条 */
+    
     private static final String KEY_OPTS = "instance_opts";
 
     private InstanceMeta() {}
 
-    // ---------------- 实例级覆盖设置 ----------------
+    
 
-    /**
-     * 读某个实例的覆盖项。
-     *
-     * <p>只记录用户显式设置过的项，没设置就返回空 Map，
-     * 启动时回落到全局设置。存法是
-     * {@code 目录|实例ID|key=value;key=value}。</p>
-     */
+    
+
+
     public static java.util.Map<String, String> options(Config cfg,
                                                        java.nio.file.Path dir, String id) {
         java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
@@ -52,12 +37,12 @@ public final class InstanceMeta {
         return out;
     }
 
-    /** 读单个覆盖项；没设置返回 null */
+    
     public static String option(Config cfg, java.nio.file.Path dir, String id, String name) {
         return options(cfg, dir, id).get(name);
     }
 
-    /** 写一个覆盖项；value 传 null 表示清除该项 */
+    
     public static void setOption(Config cfg, java.nio.file.Path dir, String id,
                                  String name, String value) {
         java.util.Map<String, String> cur = options(cfg, dir, id);
@@ -87,12 +72,12 @@ public final class InstanceMeta {
         cfg.set(KEY_OPTS, join(kept)).save();
     }
 
-    /** 实例的唯一键：目录 + ID（同一个 ID 在不同 .minecraft 里算不同实例） */
+    
     public static String key(java.nio.file.Path dir, String id) {
         return dir.toAbsolutePath().normalize() + "|" + id;
     }
 
-    /** 自定义显示名；没设置过返回 null */
+    
     public static String displayName(Config cfg, java.nio.file.Path dir, String id) {
         String k = key(dir, id);
         for (String[] row : rows(cfg.getString(KEY_NAMES))) {
@@ -104,7 +89,7 @@ public final class InstanceMeta {
         return null;
     }
 
-    /** 设置自定义显示名；传空则清除 */
+    
     public static void setDisplayName(Config cfg, java.nio.file.Path dir, String id,
                                      String name) {
         String k = key(dir, id);
@@ -114,14 +99,14 @@ public final class InstanceMeta {
             if (!key.equals(k)) kept.add(row);
         }
         if (name != null && !name.isBlank()) {
-            // 名字里不能有分隔符
+            
             String safe = name.replace("|", "｜").replace("\n", " ").trim();
             kept.add(new String[]{dir.toAbsolutePath().normalize().toString(), id, safe});
         }
         cfg.set(KEY_NAMES, join(kept)).save();
     }
 
-    /** 是否收藏 */
+    
     public static boolean isFavorite(Config cfg, java.nio.file.Path dir, String id) {
         String k = key(dir, id);
         for (String[] row : rows(cfg.getString(KEY_FAVS))) {
@@ -130,7 +115,7 @@ public final class InstanceMeta {
         return false;
     }
 
-    /** 切换收藏，返回切换后的状态 */
+    
     public static boolean toggleFavorite(Config cfg, java.nio.file.Path dir, String id) {
         String k = key(dir, id);
         List<String[]> kept = new ArrayList<>();
@@ -152,7 +137,7 @@ public final class InstanceMeta {
         return nowFav;
     }
 
-    // ---------------- 内部 ----------------
+    
 
     private static List<String[]> rows(String raw) {
         List<String[]> out = new ArrayList<>();
@@ -175,7 +160,7 @@ public final class InstanceMeta {
         return sb.toString();
     }
 
-    /** 便于外部读取实例目录 */
+    
     public static Path dirOf(String stored) {
         try {
             return Path.of(stored);

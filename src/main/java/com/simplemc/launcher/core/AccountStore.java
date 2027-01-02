@@ -15,12 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/**
- * 档案（账户）列表。
- *
- * <p>一个档案就是一组「身份」：{@code 正版 / 离线 / 第三方}。
- * 存在 {@code DATA_DIR/accounts.json}，同时记录当前选中了哪一个。</p>
- */
+
 public final class AccountStore {
 
     private AccountStore() {}
@@ -29,20 +24,20 @@ public final class AccountStore {
         public String id = "";
         public String name = "";
         public String uuid = "";
-        /** 正版 / 离线 / 第三方 */
+        
         public String kind = "离线";
         public String email = "";
         public String apiRoot = "";
         public String accessToken = "";
         public String clientToken = "";
-        /** 正版会话：MinecraftAuth 的 JSON 字符串 */
+        
         public String sessionJson = "";
 
         public boolean isOffline() { return "离线".equals(kind); }
         public boolean isPremium() { return "正版".equals(kind); }
         public boolean isThirdParty() { return "第三方".equals(kind); }
 
-        /** 显示在档案列表里的验证方式 */
+        
         public String kindLabel() {
             return switch (kind) {
                 case "正版" -> "正版验证";
@@ -122,7 +117,7 @@ public final class AccountStore {
         }
     }
 
-    /** 所有档案（按添加顺序） */
+    
     public static List<Entry> all() {
         load();
         return cache;
@@ -157,7 +152,7 @@ public final class AccountStore {
         save();
     }
 
-    /** 新增或更新；返回档案 id */
+    
     public static String upsert(Entry e) {
         load();
         if (e.id == null || e.id.isBlank()) e.id = UUID.randomUUID().toString();
@@ -183,10 +178,9 @@ public final class AccountStore {
         save();
     }
 
-    /**
-     * 旧版本只有一个账号（config.username + microsoft_session.json /
-     * thirdparty_account.json）。第一次运行新版本时把它迁移成一条档案。
-     */
+    
+
+
     public static void migrateIfNeeded(Config config) {
         load();
         if (!cache.isEmpty()) return;
@@ -235,7 +229,7 @@ public final class AccountStore {
         Log.info("已把旧账号迁移为档案: " + e.name + "（" + e.kindLabel() + "）");
     }
 
-    /** 把档案转成 Yggdrasil 账号对象（第三方用） */
+    
     public static YggdrasilAuth.Account toThirdParty(Entry e) {
         YggdrasilAuth.Account a = new YggdrasilAuth.Account();
         a.apiRoot = e.apiRoot;

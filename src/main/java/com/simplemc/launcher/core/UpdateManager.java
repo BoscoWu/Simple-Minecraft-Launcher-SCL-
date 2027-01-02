@@ -14,19 +14,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-/**
- * 启动器自更新：检查版本、下载新包、替换并重启。
- */
+
 public final class UpdateManager {
 
-    /** 检查结果 */
+    
     public record CheckResult(boolean hasUpdate, String latestVersion,
                               String downloadUrl, String assetName,
                               long size, String message) {}
 
     private UpdateManager() {}
 
-    /** 需要排除的镜像（会跳广告站的） */
+    
     private static boolean isBad(String url) {
         for (String b : Constants.MIRROR_BLACKLIST) {
             if (url.contains(b)) return true;
@@ -34,22 +32,14 @@ public final class UpdateManager {
         return false;
     }
 
-    /**
-     * 检查更新。
-     *
-     * <p>按可靠性依次尝试，<b>任何一个拿到 tag_name 就返回</b>：</p>
-     * <ol>
-     *   <li>镜像 + api.github.com —— 数据最准（ungh.cc 有缓存，
-     *       实测会落后好几个版本，不能当主渠道）</li>
-     *   <li>直连 api.github.com</li>
-     *   <li>ungh.cc —— 兜底，但要对缓存做校验</li>
-     * </ol>
-     */
+    
+
+
     public static CheckResult check() {
         String apiPath = "https://api.github.com/repos/"
                 + Constants.REPO_OWNER + "/" + Constants.REPO_NAME + "/releases/latest";
 
-        // ---- 路径 1：镜像 + GitHub API（首选，数据实时）----
+        
         for (String mirror : Constants.GH_MIRRORS_API) {
             try {
                 JsonNode release = Http.fetchJson(mirror + apiPath,
@@ -63,7 +53,7 @@ public final class UpdateManager {
             }
         }
 
-        // ---- 路径 2：直连 ----
+        
         try {
             JsonNode release = Http.fetchJson(apiPath, Duration.ofSeconds(12), null);
             if (release != null && release.has("tag_name")) {
@@ -74,7 +64,7 @@ public final class UpdateManager {
             Log.warn("直连 API 失败: " + shortMsg(e));
         }
 
-        // ---- 路径 3：ungh.cc（有缓存延迟，仅兜底）----
+        
         try {
             CheckResult r = checkViaUngh();
             if (r != null) {
@@ -90,23 +80,21 @@ public final class UpdateManager {
                 "检查更新失败（网络受限，可手动到 GitHub Releases 查看）");
     }
 
-    /** 把异常压成一行，避免 403 的长 URL 刷屏 */
+    
     private static String shortMsg(Exception e) {
         String m = e.getMessage();
         if (m == null) return e.getClass().getSimpleName();
         return m.length() > 80 ? m.substring(0, 80) + "..." : m;
     }
 
-    /**
-     * 通过 ungh.cc 检查更新。
-     *
-     * <p>返回 null 表示该渠道不可用，调用方继续试下一个。</p>
-     */
+    
+
+
     private static CheckResult checkViaUngh() throws Exception {
         String url = Constants.UNGH_API + "/" + Constants.REPO_OWNER
                 + "/" + Constants.REPO_NAME + "/releases";
 
-        // 用 Downloader 的共享 HttpClient（带超时、跟随重定向）
+        
         String body = Http.getText(url, Duration.ofSeconds(12));
         if (body == null || body.isBlank()) return null;
 
@@ -114,7 +102,7 @@ public final class UpdateManager {
         JsonNode releases = root.path("releases");
         if (!releases.isArray() || releases.size() == 0) return null;
 
-        // 取第一个非 draft、非 prerelease 的
+        
         JsonNode latest = null;
         for (JsonNode rel : releases) {
             if (rel.path("draft").asBoolean(false)) continue;
@@ -132,7 +120,7 @@ public final class UpdateManager {
                     "当前已是最新版本 " + Constants.VERSION);
         }
 
-        // 从 assets 里挑当前平台的
+        
         String wantExt = isWindows() ? ".exe" : (isMac() ? ".dmg" : ".deb");
         JsonNode assets = latest.path("assets");
         String dl = null, name = null;
@@ -157,7 +145,7 @@ public final class UpdateManager {
                 "发现新版本 " + tag + "（当前 " + Constants.VERSION + "）");
     }
 
-    /** 把 GitHub 的 release JSON 转成检查结果 */
+    
     private static CheckResult fromGithubRelease(JsonNode release) {
         String tag = release.path("tag_name").asText("");
         if (tag.isBlank()) {
@@ -190,23 +178,20 @@ public final class UpdateManager {
                 "发现新版本 " + tag + "（当前 " + Constants.VERSION + "）");
     }
 
-    /**
-     * 下载更新包。
-     *
-     * <p>实测各镜像对 releases/download 的支持不一致（gh-proxy 可能返回 403，
-     * ghfast 正常），因此把全部候选地址交给 Downloader 依次尝试。</p>
-     */
+    
+
+
     public static Path download(CheckResult result, Consumer<String> stage,
                                 Downloader.Progress progress) throws Exception {
         if (result.downloadUrl() == null) {
             throw new IllegalStateException("没有可用的下载地址");
         }
 
-        // Windows：放到当前 exe 的同一目录（不是 Constants.APP_DIR 猜的目录），
-        // 因为后面的 .bat 要在那里替换 exe。
-        // macOS / Linux：下载到用户目录下 —— /opt/<app> 和 .app 包内通常
-        // 没有写权限；而 DATA_DIR 在 macOS 上可能落在 .app 包内，
-        // 更新时整个包会被替换，所以更新包和脚本必须放在包外。
+        
+        
+        
+        
+        
         Path dir = updateDir();
         Path dest = dir.resolve(result.assetName());
 
@@ -216,12 +201,12 @@ public final class UpdateManager {
         String raw = result.downloadUrl();
         List<String> urls = new ArrayList<>();
 
-        // 镜像优先（国内直连 GitHub 文件常失败）
+        
         for (String m : Constants.GH_MIRRORS) {
             String full = m + raw;
             if (!isBad(full) && Http.isSafeUrl(full)) urls.add(full);
         }
-        // 官方直连兜底
+        
         if (Http.isSafeUrl(raw) && !urls.contains(raw)) urls.add(raw);
 
         if (urls.isEmpty()) {
@@ -234,12 +219,9 @@ public final class UpdateManager {
         return dest;
     }
 
-    /**
-     * 更新包 / 更新脚本的存放目录（必须是用户可写、且在应用包外面）。
-     *
-     * <p>Windows：exe 同目录；macOS：~/Library/Application Support/SimpleMCLauncher/updates；
-     * Linux：$XDG_DATA_HOME 或 ~/.local/share/SimpleMCLauncher/updates。</p>
-     */
+    
+
+
     private static Path updateDir() {
         try {
             if (isWindows()) {
@@ -266,23 +248,9 @@ public final class UpdateManager {
         }
     }
 
-    /**
-     * 应用更新并重启（Windows）。
-     *
-     * <p>做法：写一个纯 ASCII 的 .bat，等当前进程退出后
-     * 用新 exe 覆盖旧的，再启动新的。</p>
-     *
-     * <p><b>批处理脚本必须是纯 ASCII</b>：cmd.exe 按 ANSI 代码页解析
-     * .bat 文件，写入 UTF-8 中文会让解析错位（之前出现过
-     * {@code 'xxx' is not recognized as an internal or external command}），
-     * 导致更新完不重启。所以这里所有输出都用英文。</p>
-     *
-     * <p>也不用 {@code timeout} 命令：在没有控制台窗口时它会报
-     * 「Input redirection is not supported」直接退出。改用
-     * {@code ping -n 2 127.0.0.1} 做延时。</p>
-     *
-     * @param newFile 下载好的新版本 exe
-     */
+    
+
+
     public static void applyAndRestart(Path newFile) throws Exception {
         if (isMac()) {
             applyMac(newFile);
@@ -303,7 +271,7 @@ public final class UpdateManager {
         long pid = ProcessHandle.current().pid();
         Path bat = current.resolveSibling("_apply_update.bat");
 
-        // 纯 ASCII：注释和 echo 都不能有中文
+        
         String script = "@echo off\r\n"
                 + "rem Simple MC Launcher update script\r\n"
                 + "setlocal\r\n"
@@ -352,24 +320,21 @@ public final class UpdateManager {
                 .start();
     }
 
-    /** shell 单引号转义：'foo'\''bar' */
+    
     private static String shQuote(String s) {
         return "'" + String.valueOf(s).replace("'", "'\\''") + "'";
     }
 
-    /**
-     * macOS：用 bash 脚本等旧进程退出后，挂载新 dmg、把里面的 .app
-     * 覆盖到当前 .app 位置，再重新打开。
-     *
-     * <p>不能用 Windows 的 exe 覆盖思路 —— macOS 的更新包是 .dmg 镜像。</p>
-     */
+    
+
+
     private static void applyMac(Path newFile) throws Exception {
         Path current = currentExe();
         if (current == null) {
             throw new IllegalStateException("无法定位当前程序位置");
         }
-        // 从 /Applications/SimpleMCLauncher.app/Contents/MacOS/SimpleMCLauncher
-        // 往上找 .app
+        
+        
         Path app = current;
         while (app != null && !app.getFileName().toString().endsWith(".app")) {
             app = app.getParent();
@@ -389,7 +354,7 @@ public final class UpdateManager {
         String appPath = app.toAbsolutePath().toString();
         String dmgPath = newFile.toAbsolutePath().toString();
 
-        // 纯 ASCII 脚本：路径用单引号包起来，避免空格/特殊字符
+        
         String script = macUpdateScript(pid, dmgPath, appPath);
 
         Path scriptFile = updateDir().resolve("update-macos.sh");
@@ -404,7 +369,7 @@ public final class UpdateManager {
                 .start();
     }
 
-    /** 生成 macOS 更新脚本（抽出来便于测试） */
+    
     static String macUpdateScript(long pid, String dmgPath, String appPath) {
         String script = "#!/bin/bash\n"
                 + "PID=" + pid + "\n"
@@ -435,17 +400,16 @@ public final class UpdateManager {
         return script;
     }
 
-    /**
-     * Linux：用 bash 脚本等旧进程退出后，用 pkexec/sudo 安装新 .deb，
-     * 再重新启动。
-     */
+    
+
+
     private static void applyLinux(Path newFile) throws Exception {
         Path current = currentExe();
         long pid = ProcessHandle.current().pid();
         String debPath = newFile.toAbsolutePath().toString();
         String exePath = current == null ? "" : current.toAbsolutePath().toString();
 
-        // 独立的重新启动脚本：兼容 jpackage.app-path 为空、集合无 setsid 等情况
+        
         Path relaunchFile = updateDir().resolve("relaunch-launcher.sh");
         Files.writeString(relaunchFile, linuxRelaunchScript(exePath),
                 java.nio.charset.StandardCharsets.UTF_8);
@@ -458,8 +422,8 @@ public final class UpdateManager {
         scriptFile.toFile().setExecutable(true, false);
         Path log = updateDir().resolve("update-linux.log");
         Log.info("已生成 Linux 更新脚本: " + scriptFile + "，日志: " + log);
-        // 必须重定向标准流：之前用 Java 默认管道，Java 退出后脚本/pkexec 写 stdout
-        // 会收到 SIGPIPE/断管，可能在 dpkg 安装完之前就被杀掉，导致不自动重启。
+        
+        
         new ProcessBuilder("/bin/bash", scriptFile.toAbsolutePath().toString())
                 .redirectInput(java.lang.ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
                 .redirectErrorStream(true)
@@ -467,7 +431,7 @@ public final class UpdateManager {
                 .start();
     }
 
-    /** 生成 Linux 重新启动脚本：等待安装完成后把新启动器脱离当前会话启动 */
+    
     static String linuxRelaunchScript(String exePath) {
         String q = shQuote(exePath == null ? "" : exePath);
         return "#!/bin/bash\n"
@@ -491,7 +455,7 @@ public final class UpdateManager {
                 + "exit 1\n";
     }
 
-    /** 生成 Linux 更新脚本（抽出来便于测试） */
+    
     static String linuxUpdateScript(long pid, String debPath, String relaunchPath) {
         return "#!/bin/bash\n"
                 + "PID=" + pid + "\n"
@@ -536,31 +500,26 @@ public final class UpdateManager {
                 + "relaunch\n";
     }
 
-    /**
-     * 定位当前可执行文件。
-     *
-     * <p>不能写死文件名：从 GitHub 下载的发行版叫
-     * {@code SimpleMCLauncher-5.2.8-windows.exe}（带版本号），
-     * 用户也可能自己重命名。所以优先用 stub 传进来的真实路径，
-     * 再退到目录扫描。</p>
-     */
+    
+
+
     private static Path currentExe() {
         try {
-            // 1. 单文件 exe：stub 通过 -Dscl.exe.path 传入自己的完整路径
+            
             String selfPath = System.getProperty("scl.exe.path");
             if (selfPath != null && !selfPath.isBlank()) {
                 Path p = Path.of(selfPath);
                 if (Files.isRegularFile(p)) return p;
             }
 
-            // 2. jpackage：jpackage.app-path 就是 exe
+            
             String jp = System.getProperty("jpackage.app-path");
             if (jp != null && !jp.isBlank()) {
                 Path p = Path.of(jp);
                 if (Files.isRegularFile(p)) return p;
             }
 
-            // 2.5 Linux（jpackage deb）：从 java.home 推断 app 根目录 /opt/simplemclauncher
+            
             if (Constants.isLinux()) {
                 try {
                     Path jh = Path.of(System.getProperty("java.home", ""));
@@ -585,7 +544,7 @@ public final class UpdateManager {
                 }
             }
 
-            // 3. 在程序目录里找（兼容各种改名）
+            
             String appDir = System.getProperty("scl.app.dir");
             Path dir = (appDir != null && !appDir.isBlank())
                     ? Path.of(appDir) : Constants.APP_DIR;
@@ -593,7 +552,7 @@ public final class UpdateManager {
             Path found = findLauncherExe(dir);
             if (found != null) return found;
 
-            // 4. 最后才试固定名字
+            
             Path exe = dir.resolve(isWindows() ? "SimpleMCLauncher.exe" : "SimpleMCLauncher");
             if (Files.isRegularFile(exe)) return exe;
 
@@ -604,10 +563,9 @@ public final class UpdateManager {
         return null;
     }
 
-    /**
-     * 在目录里找启动器 exe：名字以 SimpleMCLauncher 开头、以 .exe 结尾，
-     * 且不是更新临时文件。
-     */
+    
+
+
     private static Path findLauncherExe(Path dir) {
         if (!Files.isDirectory(dir)) return null;
         try (var s = Files.list(dir)) {
@@ -616,10 +574,10 @@ public final class UpdateManager {
                         String n = p.getFileName().toString().toLowerCase();
                         return n.startsWith("simplemclauncher")
                                 && n.endsWith(".exe")
-                                && !n.startsWith("_update")     // 更新临时文件
+                                && !n.startsWith("_update")     
                                 && !n.contains("_new");
                     })
-                    // 多个候选时取修改时间最新的（通常就是当前用的）
+                    
                     .max((a, b) -> {
                         try {
                             return Files.getLastModifiedTime(a)
@@ -635,7 +593,7 @@ public final class UpdateManager {
         }
     }
 
-    /** 版本比较：返回 >0 表示 a 比 b 新 */
+    
     public static int compareVersions(String a, String b) {
         String va = a.replaceAll("^[vV]", "").trim();
         String vb = b.replaceAll("^[vV]", "").trim();

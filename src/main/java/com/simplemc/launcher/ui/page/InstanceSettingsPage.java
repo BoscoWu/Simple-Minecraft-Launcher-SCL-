@@ -30,15 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 单个实例的设置页：左侧分区导航 + 右侧内容。
- *
- * <p>分区：概览 / 设置 / 存档 / 截图 / 模组 / 资源包 / 光影包 / 服务器。</p>
- *
- * <p><b>绝不自动创建目录</b>：目录不存在就显示空状态并提供「打开文件夹」
- * （点了才发现不存在时也只在界面上提示，不替用户造目录）。
- * 用户可能只是没装资源，凭空多出一堆空文件夹反而让人困惑。</p>
- */
+
 public final class InstanceSettingsPage {
 
     private final MainWindow window;
@@ -79,7 +71,7 @@ public final class InstanceSettingsPage {
         return id;
     }
 
-    /** 这个实例实际使用的游戏目录（只读判断，不创建） */
+    
     private Path gameDir() {
         Path versionDir = dir.resolve("versions").resolve(id);
         Path game = versionDir.resolve("game");
@@ -87,7 +79,7 @@ public final class InstanceSettingsPage {
         return versionDir;
     }
 
-    // ---------------- 组装 ----------------
+    
 
     public BorderPane build() {
         page.setStyle("-fx-background-color: " + Theme.BG + ";");
@@ -180,7 +172,7 @@ public final class InstanceSettingsPage {
             default -> buildOverview();
         };
         content.setCenter(body);
-        // 分区切换：淡入 + 轻微上移
+        
         com.simplemc.launcher.ui.UiAnimations.fadeSlideIn(body, 6, 160);
     }
 
@@ -196,13 +188,13 @@ public final class InstanceSettingsPage {
                 + "-fx-padding: 7 10 7 10; -fx-background-radius: 6; -fx-cursor: hand;";
     }
 
-    // ---------------- 各页 ----------------
+    
 
     private Node buildOverview() {
         VBox body = new VBox(12);
         body.setPadding(new Insets(0, 16, 16, 16));
 
-        // 标题卡
+        
         VBox head = new VBox(6);
         Label name = new Label(displayName());
         name.setStyle("-fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: "
@@ -217,7 +209,7 @@ public final class InstanceSettingsPage {
         path.setWrapText(true);
         head.getChildren().addAll(name, chips, path);
 
-        // 快捷入口
+        
         VBox quick = new VBox(8);
         quick.getChildren().add(sectionTitle("快捷入口"));
         HBox r1 = new HBox(8);
@@ -230,12 +222,9 @@ public final class InstanceSettingsPage {
                 folderBtn("资源包", gameDir().resolve("resourcepacks")),
                 folderBtn("光影包", gameDir().resolve("shaderpacks")),
                 folderBtn("配置文件", gameDir().resolve("config")));
-        Label hint = new Label("当前游戏目录：" + gameDir());
-        hint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        hint.setWrapText(true);
-        quick.getChildren().addAll(r1, r2, hint);
+        quick.getChildren().addAll(r1, r2);
 
-        // 个性化
+        
         VBox personal = new VBox(10);
         personal.getChildren().add(sectionTitle("个性化"));
 
@@ -275,7 +264,7 @@ public final class InstanceSettingsPage {
         favRow.setAlignment(Pos.CENTER_LEFT);
         personal.getChildren().addAll(nameRow, favRow);
 
-        // 删除
+        
         VBox danger = new VBox(8);
         danger.getChildren().add(sectionTitle("删除"));
         Label warn = new Label("删除会永久移除这个实例的文件，不可恢复。");
@@ -291,18 +280,18 @@ public final class InstanceSettingsPage {
         return scroll(body);
     }
 
-    /** 设置页：实例级覆盖（默认跟随全局） */
+    
     private Node buildSettings() {
         VBox body = new VBox(12);
         body.setPadding(new Insets(0, 16, 16, 16));
 
         Map<String, String> opts = InstanceMeta.options(config, dir, id);
 
-        // 启动选项
+        
         VBox launch = new VBox(10);
         launch.getChildren().add(sectionTitle("启动选项"));
 
-        // 内存
+        
         ComboBox<String> memMode = new ComboBox<>();
         memMode.getItems().addAll("跟随全局", "自定义");
         memMode.setValue(opts.containsKey("max_mem") ? "自定义" : "跟随全局");
@@ -327,7 +316,7 @@ public final class InstanceSettingsPage {
         memMode.valueProperty().addListener((o, a, b) -> syncMem.run());
         syncMem.run();
 
-        // Java
+        
         ComboBox<String> javaMode = new ComboBox<>();
         javaMode.getItems().addAll("跟随全局", "自定义");
         javaMode.setValue(opts.containsKey("java") ? "自定义" : "跟随全局");
@@ -342,7 +331,7 @@ public final class InstanceSettingsPage {
         javaMode.valueProperty().addListener((o, a, b) -> syncJava.run());
         syncJava.run();
 
-        // 窗口标题
+        
         TextField titleField = new TextField(opts.getOrDefault("window_title", ""));
         titleField.setPromptText("留空则跟随全局设置");
         titleField.setPrefWidth(320);
@@ -350,17 +339,14 @@ public final class InstanceSettingsPage {
         titleRow.setAlignment(Pos.CENTER_LEFT);
         titleRow.getChildren().addAll(new Label("窗口标题:"), titleField);
 
-        // 版本隔离
+        
         CheckBox iso = new CheckBox("为这个实例启用版本隔离");
         iso.setSelected(!"false".equalsIgnoreCase(
                 opts.getOrDefault("isolate", config.getString("isolate_versions"))));
-        Label isoHint = new Label("关闭后直接用 .minecraft 根目录，模组/存档与他人共用。");
-        isoHint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-
         Button save = new Button("保存实例设置");
         save.getStyleClass().add("btn-primary");
         save.setOnAction(e -> {
-            // 内存
+            
             if ("自定义".equals(memMode.getValue())) {
                 int mx = parseInt(maxField.getText(), 2048);
                 int mn = parseInt(minField.getText(), 1024);
@@ -373,16 +359,16 @@ public final class InstanceSettingsPage {
                 InstanceMeta.setOption(config, dir, id, "max_mem", null);
                 InstanceMeta.setOption(config, dir, id, "min_mem", null);
             }
-            // Java
+            
             if ("自定义".equals(javaMode.getValue()) && !javaField.getText().isBlank()) {
                 InstanceMeta.setOption(config, dir, id, "java", javaField.getText().trim());
             } else {
                 InstanceMeta.setOption(config, dir, id, "java", null);
             }
-            // 标题
+            
             InstanceMeta.setOption(config, dir, id, "window_title",
                     titleField.getText().isBlank() ? null : titleField.getText().trim());
-            // 隔离
+            
             InstanceMeta.setOption(config, dir, id, "isolate",
                     String.valueOf(iso.isSelected()));
 
@@ -390,13 +376,13 @@ public final class InstanceSettingsPage {
             alert(Alert.AlertType.INFORMATION, "已保存。下次启动这个实例时生效。");
         });
 
-        launch.getChildren().addAll(memRow, javaRow, titleRow, iso, isoHint, save);
+        launch.getChildren().addAll(memRow, javaRow, titleRow, iso, save);
 
         body.getChildren().add(card(launch));
         return scroll(body);
     }
 
-    /** 资源类页面：列文件；目录不存在时给空状态，且不创建目录 */
+    
     private Node buildResource(String title, String subDir, String unit, boolean isSaves) {
         VBox body = new VBox(12);
         body.setPadding(new Insets(0, 16, 16, 16));
@@ -405,7 +391,7 @@ public final class InstanceSettingsPage {
         boolean exists = Files.isDirectory(target);
 
         if (!exists) {
-            // 关键：不创建目录，只提示
+            
             VBox empty = new VBox(10);
             empty.setAlignment(Pos.CENTER);
             empty.setPadding(new Insets(30));
@@ -481,9 +467,9 @@ public final class InstanceSettingsPage {
         return row;
     }
 
-    // ---------------- 图标 ----------------
+    
 
-    /** 列表项默认图标（矢量，不用 emoji，macOS 上也能正常显示） */
+    
     private static String defaultIcon(String kind) {
         return switch (kind == null ? "" : kind) {
             case "saves" -> "saves";
@@ -503,7 +489,7 @@ public final class InstanceSettingsPage {
         holder.getChildren().add(com.simplemc.launcher.ui.UiIcons.icon(
                 defaultIcon(kind), 22, Theme.TEXT_MUTED));
 
-        // 异步加载：本地图标优先，没有就从 Modrinth 找对应项目图标
+        
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             javafx.scene.image.Image img = null;
             try {
@@ -533,7 +519,7 @@ public final class InstanceSettingsPage {
         return holder;
     }
 
-    /** 本地图标（存档 icon.png / 截图本身 / 模组 jar 内图标 / pack.png） */
+    
     private static javafx.scene.image.Image localIcon(Path p, String kind) {
         return switch (kind == null ? "" : kind) {
             case "saves" -> Files.isDirectory(p) ? imageOf(p.resolve("icon.png")) : null;
@@ -545,7 +531,7 @@ public final class InstanceSettingsPage {
         };
     }
 
-    // ---------------- Modrinth 图标兜底 ----------------
+    
 
     private static final Map<String, String> MODRINTH_ICON_CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -555,12 +541,9 @@ public final class InstanceSettingsPage {
         return s.toLowerCase().replaceAll("[^a-z0-9]", "");
     }
 
-    /**
-     * 从 Modrinth 找图标。
-     *
-     * <p>用文件名（或模组元数据里的展示名）去搜对应分类，按标题/别名的
-     * 相似度挑最像的，拿 icon_url 下载。找不到就返回 null（界面保留 emoji）。</p>
-     */
+    
+
+
     private static javafx.scene.image.Image modrinthIcon(Path p, String kind) {
         com.simplemc.launcher.core.Modrinth.Category cat;
         switch (kind == null ? "" : kind) {
@@ -580,7 +563,7 @@ public final class InstanceSettingsPage {
             try {
                 String nq = normName(query);
                 int best = 0;
-                // 先用完整名字搜，不够像再缩短关键词试一次
+                
                 for (String q : queryVariants(query)) {
                     var hits = com.simplemc.launcher.core.Modrinth.search(cat, q, null, null, 8);
                     for (var h : hits) {
@@ -596,7 +579,7 @@ public final class InstanceSettingsPage {
             } catch (Exception e) {
                 Log.warn("Modrinth 搜索失败(" + query + "): " + e.getMessage());
             }
-            // ConcurrentHashMap 不允许 null 值；空串代表「找不到」（负缓存）
+            
             MODRINTH_ICON_CACHE.put(cacheKey, found == null ? "" : found);
         }
         String url = MODRINTH_ICON_CACHE.get(cacheKey);
@@ -604,7 +587,7 @@ public final class InstanceSettingsPage {
                 : com.simplemc.launcher.util.IconLoader.loadUrl(url, 96);
     }
 
-    /** 给 Modrinth 搜索用的名字：优先模组元数据里的展示名，否则文件名去掉版本 */
+    
     private static String searchName(Path p, String kind) {
         String name = p.getFileName().toString();
         if ("mods".equals(kind) && Files.isRegularFile(p)) {
@@ -613,15 +596,15 @@ public final class InstanceSettingsPage {
         }
         name = name.replaceAll("(?i)\\.(jar|zip|mcpack|mrpack)$", "");
         name = name.replaceAll("\\s*\\([^)]*\\)\\s*$", "");
-        // 版本后缀：-1.2.3 / _v4.7 / -r5.5 / -mc1.21.1 / -8.7b / _v4.7+mc1.21 ...
+        
         name = name.replaceAll("(?i)[-_ .]+(?:v|r|mc)?\\d+(?:\\.\\d+)*.*$", "");
-        // 驼峰拆词（ComplementaryShaders → Complementary Shaders），Modrinth 搜索需要词间有空格
+        
         name = name.replaceAll("([a-z0-9])([A-Z])", "$1 $2");
         name = name.replaceAll("([A-Z]+)([A-Z][a-z])", "$1 $2");
         return name.trim().replaceAll("\\s+", " ");
     }
 
-    /** 搜索词变体：完整名字不行时，用前两个词再搜一次 */
+    
     private static String[] queryVariants(String query) {
         String trimmed = query.trim();
         String[] parts = trimmed.split("\\s+");
@@ -631,7 +614,7 @@ public final class InstanceSettingsPage {
         return new String[]{trimmed};
     }
 
-    /** 图标匹配打分（标题 / slug / 词重合） */
+    
     private static int iconScore(String nq, String query, String title, String slug) {
         if (nq == null || nq.isEmpty()) return 0;
         String nt = normName(title);
@@ -639,7 +622,7 @@ public final class InstanceSettingsPage {
         if (nt.equals(nq) || ns.equals(nq)) return 100;
         if (nt.contains(nq) || nq.contains(nt) || ns.contains(nq) || nq.contains(ns)) return 60;
         if (nt.startsWith(nq) || nq.startsWith(nt) || ns.startsWith(nq) || nq.startsWith(ns)) return 40;
-        // 按词重合兜底（"Sildurs Vibrant Shaders" → "Sildur's Vibrant Shaders"）
+        
         String[] words = (query == null ? "" : query.toLowerCase()).split("[^a-z0-9]+");
         int hit = 0;
         for (String w : words) {
@@ -648,7 +631,7 @@ public final class InstanceSettingsPage {
         return hit > 0 ? 10 + hit * 8 : 0;
     }
 
-    /** 读模组 jar 里的展示名（fabric / quilt / forge / neoforge） */
+    
     private static String modDisplayName(Path jar) {
         byte[] fabric = zipEntry(jar, "fabric.mod.json");
         if (fabric != null) {
@@ -680,7 +663,7 @@ public final class InstanceSettingsPage {
         }
     }
 
-    /** 从文件同步加载一张小图（失败返回 null） */
+    
     private static javafx.scene.image.Image imageOf(Path f) {
         return com.simplemc.launcher.util.IconLoader.loadFile(f, 72);
     }
@@ -690,7 +673,7 @@ public final class InstanceSettingsPage {
                 "bytes:" + data.length + ":" + java.util.Arrays.hashCode(data), data, 96);
     }
 
-    /** 资源包图标：文件夹找 pack.png，压缩包读 pack.png */
+    
     private static javafx.scene.image.Image packIcon(Path p) {
         if (Files.isDirectory(p)) {
             javafx.scene.image.Image img = imageOf(p.resolve("pack.png"));
@@ -701,7 +684,7 @@ public final class InstanceSettingsPage {
         return bytes == null ? null : imageOfBytes(bytes);
     }
 
-    /** 光影包图标：pack.png / icon / 根目录图片 / 压缩包里的预览图 */
+    
     private static javafx.scene.image.Image shaderIcon(Path p) {
         if (Files.isDirectory(p)) {
             for (String n : new String[]{"pack.png", "icon.png", "preview.png", "logo.png"}) {
@@ -723,7 +706,7 @@ public final class InstanceSettingsPage {
         byte[] bytes = zipEntry(p, "pack.png");
         if (bytes == null) bytes = zipEntry(p, "icon.png");
         if (bytes == null) {
-            // 根目录下的图片（不能随便拿 shaders/ 里的贴图）
+            
             bytes = firstZipMatching(p, n -> {
                 String l = n.toLowerCase();
                 return l.indexOf('/') < 0 && l.matches(".*\\.(png|jpg|jpeg)$");
@@ -738,7 +721,7 @@ public final class InstanceSettingsPage {
         return bytes == null ? null : imageOfBytes(bytes);
     }
 
-    /** 模组图标：fabric.mod.json / quilt.mod.json / mods.toml 里声明的图标 */
+    
     private static javafx.scene.image.Image modIcon(Path p) {
         if (Files.isDirectory(p)) {
             javafx.scene.image.Image img = imageOf(p.resolve("icon.png"));
@@ -746,13 +729,13 @@ public final class InstanceSettingsPage {
         }
         byte[] bytes = null;
 
-        // Fabric
+        
         byte[] fabric = zipEntry(p, "fabric.mod.json");
         if (fabric != null) {
             String entry = iconFromJson(new String(fabric, java.nio.charset.StandardCharsets.UTF_8));
             if (entry != null) bytes = zipEntry(p, entry);
         }
-        // Quilt
+        
         if (bytes == null) {
             byte[] quilt = zipEntry(p, "quilt.mod.json");
             if (quilt != null) {
@@ -760,7 +743,7 @@ public final class InstanceSettingsPage {
                 if (entry != null) bytes = zipEntry(p, entry);
             }
         }
-        // Forge / NeoForge：META-INF/mods.toml 的 logoFile
+        
         if (bytes == null) {
             byte[] toml = zipEntry(p, "META-INF/mods.toml");
             if (toml == null) toml = zipEntry(p, "META-INF/neoforge.mods.toml");
@@ -772,12 +755,12 @@ public final class InstanceSettingsPage {
                 if (m.find()) bytes = zipEntry(p, m.group(1).trim());
             }
         }
-        // 兜底：第一张名字带 icon 的图
+        
         if (bytes == null) bytes = firstZipIcon(p);
         return bytes == null ? null : imageOfBytes(bytes);
     }
 
-    /** 从 JSON 里找图标路径：icon 可能是字符串，也可能是 {"128": "icon.png"} */
+    
     private static String iconFromJson(String json) {
         try {
             var node = com.simplemc.launcher.util.Http.MAPPER.readTree(json);
@@ -839,7 +822,7 @@ public final class InstanceSettingsPage {
         return null;
     }
 
-    /** 服务器页：用 Hephaistos 读 servers.dat（NBT）并列出服务器 */
+    
     private Node buildServers() {
         VBox body = new VBox(12);
         body.setPadding(new Insets(0, 16, 16, 16));
@@ -888,16 +871,16 @@ public final class InstanceSettingsPage {
         return scroll(body);
     }
 
-    /** servers.dat 里的一条服务器 */
+    
     public static final class ServerEntry {
         public String name = "";
         public String ip = "";
-        /** data:image/png;base64,...（可能为空） */
+        
         public String icon = "";
         public boolean acceptTextures;
     }
 
-    /** 用 Hephaistos 读服务器列表（servers.dat 是未压缩的 NBT） */
+    
     public static List<ServerEntry> readServersDat(Path dat) throws Exception {
         List<ServerEntry> out = new ArrayList<>();
         try (org.jglrxavpok.hephaistos.nbt.NBTReader reader =
@@ -935,13 +918,13 @@ public final class InstanceSettingsPage {
         iconBox.setMinSize(36, 36);
         iconBox.setPrefSize(36, 36);
         iconBox.setMaxSize(36, 36);
-        // 先用矢量地球占位（emoji 在 macOS 上可能渲染不出来）
+        
         iconBox.getChildren().add(com.simplemc.launcher.ui.UiIcons.icon(
                 "globe", 20, Theme.TEXT_MUTED));
         try {
             String raw = s.icon == null ? "" : s.icon.trim();
             if (raw.startsWith("http://") || raw.startsWith("https://")) {
-                // 少数格式把图标存成 URL：异步加载
+                
                 final String url = raw;
                 java.util.concurrent.CompletableFuture.runAsync(() -> {
                     javafx.scene.image.Image img =
@@ -958,8 +941,8 @@ public final class InstanceSettingsPage {
                     }
                 });
             } else {
-                // servers.dat 里的 icon 通常是裸 base64（PNG 数据），
-                // 也兼容带 data:image/png;base64, 前缀的写法
+                
+                
                 String b64 = raw;
                 int comma = b64.indexOf(',');
                 if (comma >= 0) b64 = b64.substring(comma + 1);
@@ -1014,7 +997,7 @@ public final class InstanceSettingsPage {
         return row;
     }
 
-    // ---------------- 小组件 ----------------
+    
 
     private Button folderBtn(String text, Path target) {
         Button b = new Button(text);
@@ -1025,12 +1008,9 @@ public final class InstanceSettingsPage {
         return b;
     }
 
-    /**
-     * 打开目录。
-     *
-     * <p><b>不创建目录</b>：不存在就提示用户，由用户决定是否安装资源。
-     * 凭空建一堆空文件夹只会让人以为「已经装了什么」。</p>
-     */
+    
+
+
     private void openFolder(Path target) {
         try {
             if (target == null || !Files.exists(target)) {

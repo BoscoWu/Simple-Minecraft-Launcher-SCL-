@@ -3,7 +3,7 @@
 免费、开源、无广告的 Minecraft 启动器（JavaFX 版）。
 
 一键安装原版与 Fabric / Forge / Quilt / NeoForge，从 Modrinth 查找模组与整合包，
-拖拽即可导入，内置服务器面板，在一个地方完成下载、更新与备份。
+内置服务器面板，在一个地方完成下载、更新与备份。
 
 ## 下载
 
@@ -184,22 +184,23 @@ src/main/java/com/simplemc/launcher/
 │   ├── VanillaInstaller.java 原版下载安装
 │   ├── LoaderInstaller.java  Fabric/Forge/NeoForge/Quilt
 │   ├── GameLauncher.java     启动游戏（合并 inheritsFrom）
-│   ├── InstanceManager.java  实例与整合包导入
+│   ├── InstanceManager.java  实例管理
 │   ├── InstancePaths.java    实例内容目录（版本隔离）
 │   ├── DirRepair.java        目录完整性自检
 │   ├── JavaManager.java      Java 检测与安装
 │   ├── AccountManager.java   正版/离线账户
 │   ├── Modrinth.java         Modrinth API
+│   ├── McModSearch.java      MC百科中文搜索与中文名
 │   ├── ServerManager.java    服务端管理
 │   └── UpdateManager.java    自动更新
 ├── ui/
-│   ├── MainWindow.java       主窗口与全局拖拽
+│   ├── MainWindow.java       主窗口
 │   ├── Theme.java            主题与样式
 │   ├── SplashScreen.java     启动闪屏
 │   └── page/
 │       ├── HomePage.java     启动页
 │       ├── DownloadPage.java 下载页
-│       ├── VersionPicker.java 版本选择页
+│       ├── ResourceDetailPage.java 资源详情与保存
 │       ├── ServerPage.java   服务器页
 │       └── SettingsPage.java 设置页
 └── util/

@@ -5,35 +5,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/**
- * Windows 进程图标（任务管理器里显示的那个）。
- *
- * <p><b>为什么 JavaFX 设了图标还是显示咖啡杯</b>：
- * 启动器跑在 {@code javaw.exe} 里，进程的映像图标就是 Java 的。
- * JavaFX 的 {@code stage.getIcons()} 只发 {@code WM_SETICON} 改窗口图标，
- * 窗口的 <i>类图标</i>（{@code GetClassLongPtr(GCLP_HICON)}）还是 Java 默认的。
- * 任务管理器在某些视图下会回退到类图标，于是显示成咖啡杯。</p>
- *
- * <p>所以这里把两处都改掉：</p>
- * <ul>
- *   <li>{@code WM_SETICON} + {@code ICON_BIG/ICON_SMALL} → 标题栏、任务栏</li>
- *   <li>{@code SetClassLongPtr} + {@code GCLP_HICON/GCLP_HICONSM} → 类图标，
- *       任务管理器就认这个</li>
- * </ul>
- *
- * <p>实现方式和 {@link Win11Corners} 一样：不引依赖、不用 JNI，
- * 起一个 PowerShell 跑 P/Invoke，按进程 ID 找主窗口句柄再操作。</p>
- */
+
 public final class WinWindowIcon {
 
     private WinWindowIcon() {}
 
-    /**
-     * 给当前进程的主窗口换图标。
-     *
-     * @param icoPath .ico 文件路径
-     * @return 成功返回窗口句柄，失败返回 0
-     */
+    
+
+
     public static long apply(Path icoPath) {
         if (!Constants.isWindows()) return 0;
         if (icoPath == null || !Files.isRegularFile(icoPath)) {
@@ -47,8 +26,8 @@ public final class WinWindowIcon {
         try {
             Path scriptFile = Constants.DATA_DIR.resolve("set_icon.ps1");
             Files.createDirectories(Constants.DATA_DIR);
-            // 带 BOM 写入：Windows PowerShell 5.1 靠 BOM 判断 UTF-8，
-            // 没 BOM 会按系统代码页解码
+            
+            
             byte[] body = script.getBytes(StandardCharsets.UTF_8);
             byte[] bom = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
             byte[] all = new byte[bom.length + body.length];
@@ -89,11 +68,9 @@ public final class WinWindowIcon {
         }
     }
 
-    /**
-     * 把 jar 里的 icon.ico 释放到数据目录，返回路径。
-     *
-     * <p>PowerShell 那边要用 LoadImage 从磁盘加载，所以必须有实体文件。</p>
-     */
+    
+
+
     public static Path extractIcon() {
         try {
             Path target = Constants.DATA_DIR.resolve("icon.ico");
@@ -110,12 +87,12 @@ public final class WinWindowIcon {
     }
 
     private static String buildScript(long pid, String icoPath) {
-        // 路径里可能有单引号，PowerShell 单引号字符串用两个单引号转义
+        
         String safePath = icoPath.replace("'", "''");
-        // 注意：这段生成的脚本必须是纯 ASCII。
-        // Windows PowerShell 5.1 读无 BOM 的 .ps1 会按系统代码页（GBK）解码，
-        // 脚本里只要有中文，乱码就会破坏后面的 C# 源码，
-        // Add-Type 会报「类成员声明中的标记 if 无效」这种莫名其妙的错。
+        
+        
+        
+        
         return ""
             + "$ErrorActionPreference = 'Stop'\n"
             + "$src = @'\n"

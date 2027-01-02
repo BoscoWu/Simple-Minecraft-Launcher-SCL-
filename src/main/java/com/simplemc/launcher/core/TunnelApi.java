@@ -14,23 +14,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 内网穿透（FRP）服务商的开放 API。
- *
- * <p>支持三家：</p>
- * <ul>
- *   <li>OpenFRP (api.openfrp.net) —— 凭证是 OAuth 登录后的 Authorization 字符串</li>
- *   <li>ME Frp (api.mefrp.com/api) —— 凭证是用户 Token（Bearer）</li>
- *   <li>MSL Frp (user.mslmc.net) —— 凭证是用户中心的 Token（Bearer）</li>
- * </ul>
- *
- * <p>三家接口字段各不相同，这里统一成 {@link Tunnel} / {@link Node} 两种结构。</p>
- */
+
 public final class TunnelApi {
 
     private TunnelApi() {}
 
-    /** 支持的服务商 */
+    
     public enum Provider {
         OPENFRP("OpenFRP", "https://api.openfrp.net", "https://www.openfrp.net"),
         MEFRP("ME Frp", "https://api.mefrp.com/api", "https://www.mefrp.com"),
@@ -47,7 +36,7 @@ public final class TunnelApi {
         }
     }
 
-    /** 统一后的隧道信息 */
+    
     public static final class Tunnel {
         public String id = "";
         public String name = "";
@@ -68,12 +57,12 @@ public final class TunnelApi {
         }
     }
 
-    /** 统一后的节点信息 */
+    
     public static final class Node {
         public String id = "";
         public String name = "";
         public String comment = "";
-        /** 节点连接地址和端口（OpenFRP 拼 frpc 配置用） */
+        
         public String host = "";
         public int port = 0;
 
@@ -83,14 +72,14 @@ public final class TunnelApi {
         }
     }
 
-    // ---------------- 请求辅助 ----------------
+    
 
     private static Map<String, String> authHeader(Provider p, String token) {
         Map<String, String> h = new LinkedHashMap<>();
         h.put("Accept", "application/json");
         if (token != null && !token.isBlank()) {
-            // OpenFRP 的 Authorization 是 OAuth 返回的整串（以 OPENFRP 开头），
-            // 另外两家是标准 Bearer
+            
+            
             h.put("Authorization", p == Provider.OPENFRP
                     ? token.trim() : "Bearer " + token.trim());
         }
@@ -114,7 +103,7 @@ public final class TunnelApi {
                 Duration.ofSeconds(20));
     }
 
-    /** 按常见字段名从一个 JSON 对象里取值 */
+    
     private static String text(JsonNode n, String... keys) {
         for (String k : keys) {
             JsonNode v = n.path(k);
@@ -149,7 +138,7 @@ public final class TunnelApi {
         return false;
     }
 
-    /** 从 data 里找出对象数组（不同接口的包装字段不一样） */
+    
     private static List<JsonNode> arrayOf(JsonNode data) {
         List<JsonNode> out = new ArrayList<>();
         if (data == null || data.isMissingNode() || data.isNull()) return out;
@@ -170,7 +159,7 @@ public final class TunnelApi {
 
     private static void checkOk(Provider p, JsonNode resp, String what) {
         if (resp == null) throw new IllegalStateException(p.label + " " + what + " 失败：空响应");
-        // OpenFRP / MSL：flag + msg；ME Frp：code + message
+        
         if (resp.has("flag") && !resp.path("flag").asBoolean(false)) {
             throw new IllegalStateException(p.label + " " + what + " 失败："
                     + resp.path("msg").asText("未知错误"));
@@ -184,9 +173,9 @@ public final class TunnelApi {
         }
     }
 
-    // ---------------- 账号信息 ----------------
+    
 
-    /** 获取账号概要（显示用），失败抛异常 */
+    
     public static String userInfo(Provider p, String token) throws Exception {
         switch (p) {
             case OPENFRP -> {
@@ -216,7 +205,7 @@ public final class TunnelApi {
         }
     }
 
-    // ---------------- 隧道列表 ----------------
+    
 
     public static List<Tunnel> list(Provider p, String token) throws Exception {
         List<Tunnel> out = new ArrayList<>();
@@ -278,7 +267,7 @@ public final class TunnelApi {
         return out;
     }
 
-    // ---------------- 节点列表 ----------------
+    
 
     public static List<Node> nodes(Provider p, String token) throws Exception {
         List<Node> out = new ArrayList<>();
@@ -327,18 +316,11 @@ public final class TunnelApi {
         return out;
     }
 
-    // ---------------- frpc 配置 ----------------
+    
 
-    /**
-     * 取某条隧道的 frpc 配置文本（TOML）。
-     *
-     * <p>三家获取方式不同：</p>
-     * <ul>
-     *   <li>MSL Frp：GET /api/frp/getTunnelConfig?id=..&amp;format=toml</li>
-     *   <li>ME Frp：POST /auth/proxy/config {proxyId, format:"toml"}</li>
-     *   <li>OpenFRP：没有配置接口，按面板字段自行拼一份 TOML</li>
-     * </ul>
-     */
+    
+
+
     public static String config(Provider p, String token, Tunnel t) throws Exception {
         switch (p) {
             case MEFRP -> {
@@ -379,7 +361,7 @@ public final class TunnelApi {
                 return body;
             }
             default -> {
-                // OpenFRP：面板没有配置接口，按隧道 + 节点信息拼 TOML
+                
                 String host = "";
                 int port = 0;
                 List<Node> nodes = nodes(p, token);
@@ -414,9 +396,9 @@ public final class TunnelApi {
         }
     }
 
-    // ---------------- 创建 / 删除 ----------------
+    
 
-    /** 创建一条 TCP 隧道 */
+    
     public static void create(Provider p, String token, String name, String nodeId,
                               int localPort, int remotePort) throws Exception {
         JsonNode r;
@@ -478,7 +460,7 @@ public final class TunnelApi {
         checkOk(p, r, "创建隧道");
     }
 
-    /** 删除一条隧道 */
+    
     public static void delete(Provider p, String token, String id) throws Exception {
         JsonNode r;
         switch (p) {
@@ -506,18 +488,11 @@ public final class TunnelApi {
         }
     }
 
-    // ---------------- OpenFRP 账号登录 ----------------
+    
 
-    /**
-     * OpenFRP 账号密码登录，返回 Authorization 字符串。
-     *
-     * <p>流程（来自 OpenFrp OPENAPI 文档）：</p>
-     * <ol>
-     *   <li>POST openid.17a.ink/api/public/login</li>
-     *   <li>POST openid.17a.ink/api/oauth2/authorize 拿 code</li>
-     *   <li>POST api.openfrp.net/oauth2/callback?code= 拿响应头 Authorization</li>
-     * </ol>
-     */
+    
+
+
     public static String openfrpLogin(String user, String password) throws Exception {
         JsonNode login = Http.postJson("https://openid.17a.ink/api/public/login",
                 Map.of("user", user, "password", password),

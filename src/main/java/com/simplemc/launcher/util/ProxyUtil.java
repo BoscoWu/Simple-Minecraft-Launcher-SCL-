@@ -3,33 +3,24 @@ package com.simplemc.launcher.util;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 代理设置（供下载与外部安装器共用）。
- *
- * <p>用户在设置里填的代理会被转换成 JVM 系统属性，
- * 这样 {@code HttpURLConnection}（NeoForge/Forge 安装器内部用的就是它）
- * 与 {@link Downloader} 都能自动生效。</p>
- *
- * <p>支持格式：{@code http://127.0.0.1:7890}、
- * {@code 127.0.0.1:7890}、{@code socks5://127.0.0.1:1080}</p>
- */
+
 public final class ProxyUtil {
 
     private static volatile String current = "";
 
     private ProxyUtil() {}
 
-    /** 从配置读取并应用代理设置 */
+    
     public static void applyFromConfig(Config config) {
         apply(config.getString("proxy"));
     }
 
-    /** 应用代理；传空串表示不使用代理 */
+    
     public static void apply(String proxy) {
         String p = proxy == null ? "" : proxy.trim();
         current = p;
 
-        // 先清掉之前设过的
+        
         System.clearProperty("http.proxyHost");
         System.clearProperty("http.proxyPort");
         System.clearProperty("https.proxyHost");
@@ -50,7 +41,7 @@ public final class ProxyUtil {
                 scheme = p.substring(0, idx).toLowerCase();
                 hostPort = p.substring(idx + 3);
             }
-            // 去掉尾部路径
+            
             int slash = hostPort.indexOf('/');
             if (slash > 0) hostPort = hostPort.substring(0, slash);
 
@@ -89,11 +80,9 @@ public final class ProxyUtil {
         return !current.isEmpty();
     }
 
-    /**
-     * 生成给外部进程用的 {@code -D} 参数。
-     *
-     * <p>安装器是独立 JVM，运行时要显式传代理参数。</p>
-     */
+    
+
+
     public static List<String> jvmArgs() {
         List<String> args = new ArrayList<>();
         if (!isEnabled()) return args;

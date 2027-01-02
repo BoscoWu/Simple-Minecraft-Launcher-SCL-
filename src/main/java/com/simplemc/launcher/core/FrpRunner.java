@@ -18,16 +18,14 @@ import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/**
- * 真正启动内网穿透：下载 frpc 并按提供商给的配置运行。
- */
+
 public final class FrpRunner {
 
     private FrpRunner() {}
 
     private static final String FRP_VERSION = "0.61.2";
 
-    /** 正在运行的隧道：key（provider + tunnelId）→ 进程 */
+    
     private static final Map<String, Process> running = new LinkedHashMap<>();
 
     public static synchronized boolean isRunning(String key) {
@@ -40,7 +38,7 @@ public final class FrpRunner {
         return true;
     }
 
-    /** 停止某条隧道 */
+    
     public static synchronized void stop(String key) {
         Process p = running.remove(key);
         if (p != null) {
@@ -56,18 +54,14 @@ public final class FrpRunner {
         }
     }
 
-    /** 停止所有隧道（退出启动器 / 切换提供商时调用） */
+    
     public static synchronized void stopAll() {
         for (String k : new ArrayList<>(running.keySet())) stop(k);
     }
 
-    /**
-     * 启动一条隧道。
-     *
-     * @param key        唯一标识（provider + 隧道 id）
-     * @param configText frpc 配置文本（TOML）
-     * @param log        日志回调
-     */
+    
+
+
     public static synchronized void start(String key, String configText,
                                           Consumer<String> log) throws Exception {
         if (isRunning(key)) {
@@ -105,7 +99,7 @@ public final class FrpRunner {
         reader.setDaemon(true);
         reader.start();
 
-        // 等一会看进程是否立刻退出（配置错 / 认证失败时会这样）
+        
         try {
             boolean exited = p.waitFor(1200, java.util.concurrent.TimeUnit.MILLISECONDS);
             if (exited) {
@@ -119,9 +113,9 @@ public final class FrpRunner {
         }
     }
 
-    // ---------------- frpc 下载 ----------------
+    
 
-    /** 确保 frpc 存在，返回可执行文件路径 */
+    
     public static Path ensureFrpc() throws Exception {
         Path dir = Constants.DATA_DIR.resolve("frp");
         Files.createDirectories(dir);
@@ -144,7 +138,7 @@ public final class FrpRunner {
         Log.info("下载 frpc: " + asset);
         Downloader.download(urls, archive, null, null);
 
-        // 解压：zip 用 Java 自己解，tar.gz 用系统 tar
+        
         Path extracted;
         if (asset.endsWith(".zip")) {
             extracted = unzip(archive, dir);

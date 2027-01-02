@@ -3,25 +3,16 @@ package com.simplemc.launcher.core;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * 中文模组名 → 英文名的映射。
- *
- * <p>Modrinth 的搜索只对项目标题做全文匹配，而绝大多数模组的标题是英文。
- * 所以搜「苹果皮」「旅行地图」直接返回 0 条，用户会以为搜索坏了。
- * 这里内置一份常见模组的中文叫法，搜索时先翻成英文再查。</p>
- *
- * <p>只做「翻译提示」，不改变用户输入的语义：如果翻译后仍无结果，
- * 会再按原文搜一次，保证不会比原来更差。</p>
- */
+
 public final class ChineseAlias {
 
     private ChineseAlias() {}
 
-    /** 常见模组 / 资源的中文名 → 英文搜索词 */
+    
     private static final Map<String, String> MAP = new LinkedHashMap<>();
 
     static {
-        // 性能优化类
+        
         put("钠", "sodium");
         put("锂", "lithium");
         put("磷", "phosphor");
@@ -32,7 +23,7 @@ public final class ChineseAlias {
         put("钇", "yttrium");
         put("优化", "optimization");
 
-        // 信息显示类
+        
         put("苹果皮", "appleskin");
         put("玉", "jade");
         put("玉 🔍", "jade");
@@ -47,7 +38,7 @@ public final class ChineseAlias {
         put("更好的f3", "betterf3");
         put("信息显示", "info");
 
-        // 大型内容模组
+        
         put("机械动力", "create");
         put("匠魂", "tinkers construct");
         put("植物魔法", "botania");
@@ -72,7 +63,7 @@ public final class ChineseAlias {
         put("我的工厂", "minefactory");
         put("远程武器", "ranged weapons");
 
-        // 实用类
+        
         put("创世神", "worldedit");
         put("创世神插件", "worldedit");
         put("建筑魔杖", "building gadgets");
@@ -100,7 +91,7 @@ public final class ChineseAlias {
         put("平滑启动", "smooth boot");
         put("游戏内账号切换", "account switcher");
 
-        // Fabric 生态
+        
         put("织物", "fabric");
         put("织物api", "fabric api");
         put("结构", "structures");
@@ -113,7 +104,7 @@ public final class ChineseAlias {
         put("时装", "cosmetic");
         put("皮肤", "skins");
 
-        // 玩法类
+        
         put("更多附魔", "more enchantments");
         put("附魔", "enchantment");
         put("农夫乐事", "farmers delight");
@@ -143,34 +134,32 @@ public final class ChineseAlias {
         MAP.put(cn.toLowerCase(), en);
     }
 
-    /** 是否包含中日韩文字 */
+    
     public static boolean hasCjk(String s) {
         if (s == null) return false;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c >= 0x4E00 && c <= 0x9FFF) return true;   // 基本汉字
-            if (c >= 0x3400 && c <= 0x4DBF) return true;   // 扩展 A
-            if (c >= 0x3040 && c <= 0x30FF) return true;   // 日文假名
-            if (c >= 0xAC00 && c <= 0xD7AF) return true;   // 韩文
+            if (c >= 0x4E00 && c <= 0x9FFF) return true;   
+            if (c >= 0x3400 && c <= 0x4DBF) return true;   
+            if (c >= 0x3040 && c <= 0x30FF) return true;   
+            if (c >= 0xAC00 && c <= 0xD7AF) return true;   
         }
         return false;
     }
 
-    /**
-     * 把中文查询翻成英文搜索词。
-     *
-     * @return 英文查询；没有对应映射返回 null
-     */
+    
+
+
     public static String resolve(String query) {
         if (query == null) return null;
         String q = normalize(query);
         if (q.isEmpty()) return null;
 
-        // 1. 整串直接命中
+        
         String exact = MAP.get(q);
         if (exact != null) return exact;
 
-        // 2. 去掉「模组 / 整合包 / 数据包」这类后缀再试
+        
         for (String suffix : new String[]{"模组", "整合包", "数据包", "资源包",
                 "光影包", "插件", "mod", "mods"}) {
             if (q.length() > suffix.length() && q.endsWith(suffix)) {
@@ -180,7 +169,7 @@ public final class ChineseAlias {
             }
         }
 
-        // 3. 包含关系：查询里含有某个中文别名（取最长匹配，避免「钠」抢「钠扩展」）
+        
         String best = null;
         String bestKey = "";
         for (var e : MAP.entrySet()) {

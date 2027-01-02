@@ -20,9 +20,7 @@ import javafx.scene.layout.*;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/**
- * 设置页：启动选项、内存、Java、更新。
- */
+
 public final class SettingsPage {
 
     private final MainWindow window;
@@ -53,12 +51,12 @@ public final class SettingsPage {
     private Slider minMemSlider;
     private Label maxMemLabel;
     private Label minMemLabel;
-    /** 手动输入内存（按所选单位显示），和滑块双向同步 */
+    
     private TextField maxMemField;
     private TextField minMemField;
-    /** 内存单位：MB / GB */
+    
     private ComboBox<String> memUnitCombo;
-    /** 防止输入框和滑块互相触发无限循环 */
+    
     private boolean syncingMem;
     private ComboBox<String> javaCombo;
     private Label updateStatus;
@@ -82,7 +80,7 @@ public final class SettingsPage {
         scroll.setFitToWidth(true);
         scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
         root.setCenter(scroll);
-        // 每次显示时回到顶部（否则可能停在中间位置）
+        
         root.sceneProperty().addListener((o, oldScene, newScene) -> {
             if (newScene != null) {
                 Platform.runLater(() -> scroll.setVvalue(0));
@@ -92,10 +90,10 @@ public final class SettingsPage {
             if (now) Platform.runLater(() -> scroll.setVvalue(0));
         });
 
-        // ---------- 启动选项（完整） ----------
+        
         VBox launchBox = new VBox(10);
 
-        // 默认实例隔离
+        
         isolationCombo = new ComboBox<>();
         isolationCombo.setMaxWidth(Double.MAX_VALUE);
         isolationCombo.getItems().addAll("隔离所有实例", "不隔离", "仅隔离整合包");
@@ -105,15 +103,15 @@ public final class SettingsPage {
         }
         launchBox.getChildren().add(labeledField("默认实例隔离", isolationCombo));
 
-        // 游戏窗口标题
+        
         windowTitleField = new TextField(config.getString("window_title"));
         launchBox.getChildren().add(labeledField("游戏窗口标题", windowTitleField));
 
-        // 自定义信息
+        
         customInfoField = new TextField(config.getString("custom_info"));
         launchBox.getChildren().add(labeledField("自定义信息", customInfoField));
 
-        // 启动器可见性
+        
         visibleCombo = new ComboBox<>();
         visibleCombo.setMaxWidth(Double.MAX_VALUE);
         visibleCombo.getItems().addAll("游戏启动后仍保持不变", "游戏启动后最小化", "游戏启动后隐藏");
@@ -123,7 +121,7 @@ public final class SettingsPage {
         }
         launchBox.getChildren().add(labeledField("启动器可见性", visibleCombo));
 
-        // 进程优先级
+        
         priorityCombo = new ComboBox<>();
         priorityCombo.setMaxWidth(Double.MAX_VALUE);
         priorityCombo.getItems().addAll(
@@ -135,7 +133,7 @@ public final class SettingsPage {
         }
         launchBox.getChildren().add(labeledField("进程优先级", priorityCombo));
 
-        // 窗口大小
+        
         windowSizeCombo = new ComboBox<>();
         windowSizeCombo.setMaxWidth(Double.MAX_VALUE);
         windowSizeCombo.getItems().addAll(
@@ -146,25 +144,18 @@ public final class SettingsPage {
         }
         launchBox.getChildren().add(labeledField("窗口大小", windowSizeCombo));
 
-        // 正版验证方式：只保留设备代码流
-        // （浏览器跳转流程已删除，旧配置里残留的值会被自动纠正）
+        
+        
         authModeCombo = new ComboBox<>();
         authModeCombo.setMaxWidth(Double.MAX_VALUE);
         authModeCombo.getItems().add("设备代码流");
         authModeCombo.setValue("设备代码流");
         launchBox.getChildren().add(labeledField("正版验证方式", authModeCombo));
 
-        // 正版登录：设备代码流，用官方 Java 版 title ID（LIVE 端点）。
-        // 自己的 Azure 客户端 ID 三种端点都试过了，全部走不通，
-        // 细节见 AccountManager.appConfig() 的注释。
-        Label msHint = new Label("正版登录用设备代码流：点「正版登录」后自动复制设备码、"
-                + "自动打开浏览器，登录完自动完成。\n"
-                + "令牌过期会自动续期，下次启动无需重新登录。");
-        msHint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        msHint.setWrapText(true);
-        launchBox.getChildren().add(msHint);
-
-        // IP 协议偏好
+        
+        
+        
+        
         ipProtocolCombo = new ComboBox<>();
         ipProtocolCombo.setMaxWidth(Double.MAX_VALUE);
         ipProtocolCombo.getItems().addAll("Java 默认", "优先 IPv4", "优先 IPv6");
@@ -174,14 +165,14 @@ public final class SettingsPage {
         }
         launchBox.getChildren().add(labeledField("IP 协议偏好", ipProtocolCombo));
 
-        // 代理设置
+        
         proxyField = new TextField(config.getString("proxy"));
         proxyField.setPromptText("如 http://127.0.0.1:7890（留空使用 Java 默认）");
         launchBox.getChildren().add(labeledField("代理设置", proxyField));
 
         page.getChildren().add(sectionCard("启动选项", launchBox));
 
-        // ---------- 游戏内存 ----------
+        
         int cfgMax = parseInt(config.getString("max_mem"), 2048);
         int cfgMin = parseInt(config.getString("min_mem"), 1024);
 
@@ -196,8 +187,8 @@ public final class SettingsPage {
         minMemSlider.setBlockIncrement(256);
         minMemSlider.setMaxWidth(Double.MAX_VALUE);
 
-        // 单位切换（MB / GB）。内部一律用 MB 存，显示时按单位换算，
-        // 这样换单位不会改动实际内存值。
+        
+        
         memUnitCombo = new ComboBox<>();
         memUnitCombo.getItems().addAll("MB", "GB");
         String savedUnit = config.getString("mem_unit");
@@ -205,7 +196,7 @@ public final class SettingsPage {
         memUnitCombo.setPrefWidth(80);
         memUnitCombo.valueProperty().addListener((o, a, b) -> {
             if (syncingMem) return;
-            // 换单位只改显示，不动实际值
+            
             refreshMemFields();
             config.set("mem_unit", b).save();
         });
@@ -220,9 +211,9 @@ public final class SettingsPage {
 
         refreshMemFields();
 
-        // 滑块 → 输入框单向同步。
-        // 顺序约束（Xmx >= Xms）统一由 commitMem 处理，
-        // 拖完滑块后再规范一次，避免出现「滑块能拖出非法关系」。
+        
+        
+        
         maxMemSlider.valueProperty().addListener((o, a, b) -> {
             if (syncingMem) return;
             syncingMem = true;
@@ -271,31 +262,17 @@ public final class SettingsPage {
         minTitle.setMinWidth(120);
         minRow.getChildren().addAll(minTitle, minMemField, minMemLabel);
 
-        // 提示：本机物理内存
-        long totalRamMb = totalPhysicalRamMb();
-        Label memHint;
-        if (totalRamMb > 0) {
-            long suggest = Math.max(2048, Math.min(16384, (totalRamMb / 4 / 512) * 512));
-            memHint = new Label("本机内存约 " + (totalRamMb / 1024) + " GB，"
-                    + "一般给游戏 " + (suggest / 1024) + " GB 左右比较合适；"
-                    + "模组很多（100+）时建议 6～8 GB。");
-        } else {
-            memHint = new Label("模组很多（100+）时建议 6～8 GB。");
-        }
-        memHint.setWrapText(true);
-        memHint.getStyleClass().add("muted");
-
         memBox.getChildren().addAll(autoMemCheck, unitRow, maxRow, maxMemSlider,
-                minRow, minMemSlider, memHint);
+                minRow, minMemSlider);
         page.getChildren().add(sectionCard("游戏内存", memBox));
 
-        // ---------- 界面配色（调色板 + 取色器，实时生效） ----------
+        
         VBox themeBox = new VBox(10);
 
         String curHex = config.getString("theme_primary");
         if (!Theme.normalizeHex(curHex)) curHex = Theme.PRIMARY;
 
-        // 取色器 + 十六进制输入 + 名称显示
+        
         javafx.scene.control.ColorPicker picker = new javafx.scene.control.ColorPicker(
                 javafx.scene.paint.Color.web(curHex));
         picker.setPrefWidth(160);
@@ -306,7 +283,7 @@ public final class SettingsPage {
         nameLabel.setStyle("-fx-font-size: 12.5px; -fx-font-weight: bold;"
                 + "-fx-text-fill: " + Theme.PRIMARY + ";");
 
-        // 统一入口：应用颜色并立刻生效、写进配置
+        
         java.util.function.Consumer<String> applyColor = hex -> {
             if (!Theme.normalizeHex(hex)) return;
             Theme.applyPrimary(hex);
@@ -328,7 +305,7 @@ public final class SettingsPage {
             applyColor.accept(hex);
         });
 
-        // 输入 #RRGGBB 后按回车或失焦生效
+        
         Runnable commitHex = () -> {
             String hex = hexField.getText() == null ? "" : hexField.getText().trim();
             if (!hex.startsWith("#")) hex = "#" + hex;
@@ -346,7 +323,7 @@ public final class SettingsPage {
         HBox pickRow = new HBox(8, new Label("自定义:"), picker, hexField, nameLabel);
         pickRow.setAlignment(Pos.CENTER_LEFT);
 
-        // 调色板：每项显示「#RRGGBB 名称」
+        
         Label palTitle = new Label("调色板（点击即用）");
         palTitle.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         javafx.scene.layout.FlowPane palette = new javafx.scene.layout.FlowPane(8, 8);
@@ -378,18 +355,13 @@ public final class SettingsPage {
             palette.getChildren().add(chip);
         }
 
-        Label themeHint = new Label("选好颜色立即生效，不用重启启动器。"
-                + "悬停色、亮色和背景色会根据主色自动推导。");
-        themeHint.setStyle("-fx-font-size: 11px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        themeHint.setWrapText(true);
-
-        themeBox.getChildren().addAll(pickRow, palTitle, palette, themeHint);
-        // 界面外观放到最上面（启动选项之前）";
+        themeBox.getChildren().addAll(pickRow, palTitle, palette);
+        
         javafx.scene.Node themeCard = sectionCard("界面外观", themeBox);
         page.getChildren().add(0, themeCard);
 
 
-        // ---------- 高级启动选项 ----------
+        
         VBox advBox = new VBox(10);
         jvmArgsField = new TextField(config.getString("jvm_args"));
         jvmArgsField.setPromptText("如 -XX:+UseG1GC -XX:MaxGCPauseMillis=50");
@@ -399,20 +371,14 @@ public final class SettingsPage {
         gameArgsField.setPromptText("额外传给 Minecraft 的参数");
         advBox.getChildren().add(labeledField("游戏参数", gameArgsField));
 
-        // 版本隔离开关
-        isolateCheck = new CheckBox("版本隔离（每个版本独立的存档 / 模组 / 设置）");
+        isolateCheck = new CheckBox("版本隔离");
         String iso = config.getString("isolate_versions");
         isolateCheck.setSelected(!iso.equalsIgnoreCase("false"));
-        Label isoHint = new Label(
-                "开启后各版本用各自的 game 目录，互不干扰；"
-                + "首次会复制现有存档（占更多磁盘）。关闭则所有版本共用一个目录。");
-        isoHint.setWrapText(true);
-        isoHint.getStyleClass().add("muted");
-        advBox.getChildren().addAll(isolateCheck, isoHint);
+        advBox.getChildren().add(isolateCheck);
 
         page.getChildren().add(sectionCard("高级启动选项", advBox));
 
-        // ---------- 下载设置 ----------
+        
         VBox dlBox = new VBox(10);
 
         HBox threadRow = new HBox(10);
@@ -428,8 +394,8 @@ public final class SettingsPage {
         threadsSpinner.setEditable(true);
         threadsSpinner.setPrefWidth(100);
 
-        // 并发数改完就写进配置并立即生效（游戏下载、Java 下载、
-        // 更新包下载都读同一个值，不用重启也不用点「保存设置」）
+        
+        
         Runnable applyThreads = () -> {
             int n = threadsSpinner.getValue() == null ? 8 : threadsSpinner.getValue();
             n = Math.max(1, Math.min(64, n));
@@ -440,7 +406,7 @@ public final class SettingsPage {
         threadsSpinner.valueProperty().addListener((o, a, b) -> {
             if (b != null) applyThreads.run();
         });
-        // 可编辑 Spinner 里手打的值，回车/失焦时才提交
+        
         Runnable commitEditor = () -> {
             try {
                 String text = threadsSpinner.getEditor().getText();
@@ -449,7 +415,7 @@ public final class SettingsPage {
                 threadsSpinner.getValueFactory().setValue(v);
                 threadsSpinner.getEditor().setText(String.valueOf(v));
             } catch (Exception e) {
-                // 输入不合法就还原成当前值
+                
                 threadsSpinner.getEditor().setText(
                         String.valueOf(threadsSpinner.getValue()));
             }
@@ -458,12 +424,10 @@ public final class SettingsPage {
         threadsSpinner.focusedProperty().addListener((o, was, now) -> {
             if (!now) commitEditor.run();
         });
-        Label threadHint = new Label("并发下载数。实测 32 线程约 5 MB/s，低了明显变慢（推荐 32）");
-        threadHint.setStyle("-fx-font-size: 11.5px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
-        threadRow.getChildren().addAll(threadLabel, threadsSpinner, threadHint);
+        threadRow.getChildren().addAll(threadLabel, threadsSpinner);
         dlBox.getChildren().add(threadRow);
 
-        // 下载源偏好
+        
         HBox sourceRow = new HBox(10);
         sourceRow.setAlignment(Pos.CENTER_LEFT);
         Label sourceLabel = new Label("游戏资源来源");
@@ -474,7 +438,7 @@ public final class SettingsPage {
         downloadSourceCombo.getItems().addAll(
                 "官方 CDN（推荐）", "BMCLAPI 国内镜像");
         String savedSource = config.getString("download_source");
-        // 兼容旧配置值
+        
         String pick = "官方 CDN（推荐）";
         if (savedSource != null && savedSource.toLowerCase().contains("bmcl")) {
             pick = "BMCLAPI 国内镜像";
@@ -486,7 +450,7 @@ public final class SettingsPage {
 
         page.getChildren().add(sectionCard("下载设置", dlBox));
 
-        // ---------- Java ----------
+        
         VBox javaBox = new VBox(10);
         HBox javaRow = new HBox(8);
         javaRow.setAlignment(Pos.CENTER_LEFT);
@@ -494,8 +458,8 @@ public final class SettingsPage {
         javaCombo.setPrefWidth(420);
         HBox.setHgrow(javaCombo, Priority.ALWAYS);
 
-        // 选了就记住：把显示文本反查成路径存进配置。
-        // 之前这个下拉框只是摆设 —— 选了不保存，启动时也不会用。
+        
+        
         javaCombo.valueProperty().addListener((o, oldV, newV) -> {
             if (newV == null) return;
             String path = javaPathByLabel(newV);
@@ -508,7 +472,7 @@ public final class SettingsPage {
         detectBtn.getStyleClass().add("btn-default");
         detectBtn.setOnAction(e -> detectJava());
 
-        // 手动指定一个 java 可执行文件（自动检测漏掉的自定义安装位置）
+        
         Button browseBtn = new Button("选择电脑上的 Java");
         browseBtn.getStyleClass().add("btn-default");
         browseBtn.setTooltip(new javafx.scene.control.Tooltip(
@@ -529,16 +493,10 @@ public final class SettingsPage {
         javaInstallRow.getChildren().addAll(
                 new Label("安装版本:"), majorCombo, installJavaBtn);
 
-        Label javaHint = new Label(
-                "游戏启动时会自动挑合适的 Java。如果列表里没有你要的版本，"
-                + "点「选择电脑上的 Java」手动指过去。");
-        javaHint.setWrapText(true);
-        javaHint.getStyleClass().add("muted");
-
-        javaBox.getChildren().addAll(javaRow, javaInstallRow, javaHint);
+        javaBox.getChildren().addAll(javaRow, javaInstallRow);
         page.getChildren().add(sectionCard("Java 选择", javaBox));
 
-        // ---------- AI 错误分析 ----------
+        
         VBox aiBox = new VBox(10);
         CheckBox aiAuto = new CheckBox("游戏崩溃或启动失败时自动分析错误日志");
         aiAutoCheck = aiAuto;
@@ -594,7 +552,7 @@ public final class SettingsPage {
                 "不需要 AI 密钥也能分析：先做本地规则分析；填好密钥并开启 AI 后会补充 AI 分析"));
         aiAnalyzeBtn.setOnAction(e -> {
             saveAiSettings();
-            // 本地规则分析不需要 API 密钥；AI 是否参与由 ErrorAnalysisDialog 按配置决定
+            
             ErrorAnalysisDialog.show(window, config, aiGameDir(),
                     "手动分析：最近一次错误日志");
         });
@@ -608,7 +566,7 @@ public final class SettingsPage {
             }
             saveAiSettings();
         });
-        // 失焦自动保存：只填了密钥没点保存也能生效
+        
         javafx.beans.value.ChangeListener<Boolean> saveAiOnBlur = (o, was, now) -> {
             if (!now) saveAiSettings();
         };
@@ -616,21 +574,11 @@ public final class SettingsPage {
         aiModelField.focusedProperty().addListener(saveAiOnBlur);
         aiKeyField.focusedProperty().addListener(saveAiOnBlur);
 
-        Label aiHint = new Label(
-                "本地规则分析不需要 AI 和 API 密钥：游戏异常退出、出现新的崩溃报告或启动失败时，"
-                + "会自动按常见错误特征给出原因与解决建议。"
-                + "想要 AI 深度分析时，再选择服务商并填写对应的 API 密钥（DeepSeek / 通义千问 / "
-                + "智谱 GLM / Kimi / 硅基流动 / 豆包 / OpenAI / OpenRouter / Groq / 自定义）；"
-                + "开启后会把最近的启动器日志、游戏日志与崩溃报告发送到所选 AI 服务，"
-                + "结果显示在同一分析窗口里。密钥只保存在本机 launcher_config.json，不会上传到启动器服务器。");
-        aiHint.setWrapText(true);
-        aiHint.getStyleClass().add("muted");
-
         aiBox.getChildren().addAll(aiAuto, aiProviderRow, aiBaseRow, aiModelRow,
-                aiKeyRow, aiActionRow, aiHint);
+                aiKeyRow, aiActionRow);
         page.getChildren().add(sectionCard("AI 错误分析", aiBox));
 
-        // ---------- 启动器更新 ----------
+        
         VBox updateBox = new VBox(10);
         HBox updateRow = new HBox(10);
         updateRow.setAlignment(Pos.CENTER_LEFT);
@@ -650,7 +598,7 @@ public final class SettingsPage {
         updateBox.getChildren().addAll(updateRow, autoUpdate);
         page.getChildren().add(sectionCard("启动器更新", updateBox));
 
-        // ---------- 底部按钮 ----------
+        
         HBox bottomRow = new HBox(10);
         bottomRow.setAlignment(Pos.CENTER_RIGHT);
         bottomRow.setPadding(new Insets(4, 0, 20, 0));
@@ -663,7 +611,7 @@ public final class SettingsPage {
         bottomRow.getChildren().addAll(resetBtn, saveBtn);
         page.getChildren().add(bottomRow);
 
-        // 首次加载 Java
+        
         Platform.runLater(this::detectJava);
     }
 
@@ -688,7 +636,7 @@ public final class SettingsPage {
         l.setWrapText(false);
         l.setStyle("-fx-font-size: 12.5px; -fx-text-fill: " + Theme.TEXT + ";");
 
-        // 控件占满剩余宽度，但不要超出
+        
         field.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(field, Priority.ALWAYS);
 
@@ -700,7 +648,7 @@ public final class SettingsPage {
         try { return Integer.parseInt(s.trim()); } catch (Exception e) { return def; }
     }
 
-    /** 解析小数（GB 模式输入 6.5 这种），失败返回 def */
+    
     private static double parseDouble(String s, double def) {
         if (s == null || s.isBlank()) return def;
         try {
@@ -710,20 +658,20 @@ public final class SettingsPage {
         }
     }
 
-    // ---------------- 内存输入辅助 ----------------
+    
 
-    /** 当前是否用 GB 显示 */
+    
     private boolean memUnitGb() {
         return memUnitCombo != null && "GB".equals(memUnitCombo.getValue());
     }
 
-    /** 把输入框里的文字（按当前单位）换算成 MB */
+    
     private int fieldTextToMb(String text) {
         double v = parseDouble(text, 0);
         return (int) Math.round(memUnitGb() ? v * 1024 : v);
     }
 
-    /** MB → 当前单位的显示文字 */
+    
     private String mbToDisplay(int mb) {
         if (!memUnitGb()) return String.valueOf(mb);
         double g = mb / 1024.0;
@@ -731,12 +679,12 @@ public final class SettingsPage {
         return String.format("%.1f", g);
     }
 
-    /** 内存输入框（单位由下拉框决定） */
+    
     private TextField memField() {
         TextField f = new TextField();
         f.setPrefWidth(90);
         f.setMaxWidth(90);
-        // 只允许数字；GB 模式允许一位小数（如 6.5）
+        
         f.setTextFormatter(new javafx.scene.control.TextFormatter<>(change -> {
             String t = change.getControlNewText();
             boolean ok = memUnitGb()
@@ -745,9 +693,9 @@ public final class SettingsPage {
             return ok ? change : null;
         }));
 
-        // 输入过程中只让滑块跟着走，不做任何补偿 ——
-        // 边打字边纠正（比如刚打入 "6" 就被改成别的）体验很差。
-        // 范围与顺序的统一处理放到 commitMem() 里（回车 / 失焦时）。
+        
+        
+        
         f.textProperty().addListener((o, a, b) -> {
             if (syncingMem) return;
             int mb = fieldTextToMb(b);
@@ -763,7 +711,7 @@ public final class SettingsPage {
             syncingMem = false;
         });
 
-        // 回车或失焦：规范化 + 立即写进配置（不用再点「保存设置」）
+        
         f.setOnAction(e -> commitMem());
         f.focusedProperty().addListener((o, was, now) -> {
             if (!now) commitMem();
@@ -775,7 +723,7 @@ public final class SettingsPage {
         return Math.max(s.getMin(), Math.min(s.getMax(), v));
     }
 
-    /** 按当前单位和滑块的值刷新两个输入框和标签 */
+    
     private void refreshMemFields() {
         if (maxMemField == null || minMemSlider == null) return;
         int max = (int) Math.round(maxMemSlider.getValue());
@@ -787,19 +735,9 @@ public final class SettingsPage {
         minMemLabel.setText(mbToDisplay(min) + " " + unit);
     }
 
-    /**
-     * 规范化内存设置，写回控件，并<b>立即保存到配置</b>。
-     *
-     * <p>之前改完内存必须再点「保存设置」才生效，很多人改完直接启动游戏，
-     * 结果还是旧值（日志里能看到 -Xmx2048m 没变）。现在改完就落盘。</p>
-     *
-     * <p>规则：</p>
-     * <ul>
-     *   <li>最大值范围 512–65536 MB，最小值范围 256–65536 MB</li>
-     *   <li>Xmx 不能小于 Xms —— 违反时把最大值抬到最小值
-     *       （只动最大值，不偷偷改用户刚输入的初始值）</li>
-     * </ul>
-     */
+    
+
+
     private void commitMem() {
         if (maxMemField == null || minMemField == null) return;
 
@@ -818,7 +756,7 @@ public final class SettingsPage {
         syncingMem = false;
         refreshMemFields();
 
-        // 立即生效，不必再点保存
+        
         config.set("max_mem", String.valueOf(max))
                 .set("min_mem", String.valueOf(min))
                 .set("mem_unit", memUnitCombo == null ? "MB" : memUnitCombo.getValue())
@@ -827,37 +765,18 @@ public final class SettingsPage {
         Log.info("内存已更新: Xmx=" + max + "MB, Xms=" + min + "MB");
     }
 
-    /**
-     * 本机物理内存（MB）。
-     *
-     * <p>读不到就返回 0，界面只显示通用建议，不影响功能。</p>
-     */
-    private static long totalPhysicalRamMb() {
-        try {
-            var os = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
-            var m = os.getClass().getMethod("getTotalMemorySize");
-            m.setAccessible(true);
-            Object v = m.invoke(os);
-            if (v instanceof Number n) {
-                return n.longValue() / 1024 / 1024;
-            }
-        } catch (Throwable ignored) {
-        }
-        return 0;
-    }
+    
 
-    // ---------------- 操作 ----------------
 
-    /** 最近一次检测到的 Java 列表，用来把下拉框的显示文本反查回路径 */
     private volatile List<JavaManager.JavaInfo> knownJavas = java.util.List.of();
 
-    /** 下拉框显示文本 → java 路径；找不到返回 null */
+    
     private String javaPathByLabel(String label) {
         if (label == null) return null;
         for (JavaManager.JavaInfo j : knownJavas) {
             if (j.toString().equals(label)) return j.path();
         }
-        // 手动选的路径可能不在列表里，但显示文本里带路径
+        
         if (label.contains(java.io.File.separator)) {
             int idx = label.indexOf("  ");
             String tail = idx > 0 ? label.substring(idx).trim() : label.trim();
@@ -879,7 +798,7 @@ public final class SettingsPage {
                 for (JavaManager.JavaInfo j : list) {
                     javaCombo.getItems().add(j.toString());
                 }
-                // 配置里记住的那个优先选中，否则选第一个
+                
                 String saved = config.getString("java_path");
                 boolean selected = false;
                 if (saved != null && !saved.isBlank()) {
@@ -896,13 +815,9 @@ public final class SettingsPage {
         });
     }
 
-    /**
-     * 让用户手动选一个 java 可执行文件。
-     *
-     * <p>自动检测只扫常见安装位置和 PATH，装在 D 盘自定义目录、
-     * 或者用 scoop / 解压版的人就找不到。选完会做一次可用性检查，
-     * 再存进配置，之后启动游戏优先用它。</p>
-     */
+    
+
+
     private void chooseJavaManually() {
         javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
         fc.setTitle("选择 java 可执行文件");
@@ -928,7 +843,7 @@ public final class SettingsPage {
             return;
         }
 
-        // 后台验证：能不能跑、主版本多少、模块全不全
+        
         CompletableFuture.runAsync(() -> {
             JavaManager.JavaInfo info;
             try {
@@ -945,7 +860,7 @@ public final class SettingsPage {
                     return;
                 }
 
-                // 存进配置，并把它加进下拉列表选中
+                
                 config.set("java_path", exe.toAbsolutePath().toString());
                 config.save();
                 String label = result.toString();
@@ -1104,7 +1019,7 @@ public final class SettingsPage {
                 .set("game_args", gameArgsField.getText())
                 .set("isolate_versions", String.valueOf(isolateCheck.isSelected()))
                 .set("auto_memory", autoMemCheck.isSelected())
-                // 以输入框为准（按当前单位换算），用户可能刚打完还没失焦就点了保存
+                
                 .set("max_mem", String.valueOf(Math.max(512, Math.min(65536,
                         fieldTextToMb(maxMemField.getText())))))
                 .set("min_mem", String.valueOf(Math.max(256, Math.min(65536,
@@ -1121,7 +1036,7 @@ public final class SettingsPage {
                 .set("download_threads", String.valueOf(threadsSpinner.getValue()))
                 .set("download_source", downloadSourceCombo.getValue())
                 .save();
-        // 立即生效：更新下载器的并发数与代理
+        
         com.simplemc.launcher.util.Downloader.setDefaultConnections(
                 threadsSpinner.getValue());
         com.simplemc.launcher.util.ProxyUtil.apply(proxyField.getText());
@@ -1173,7 +1088,7 @@ public final class SettingsPage {
                 .save();
     }
 
-    /** 当前实例的游戏目录（用于 AI 分析读取错误日志） */
+    
     private java.nio.file.Path aiGameDir() {
         String cur = config.getString("current_mc_dir");
         if (cur != null && !cur.isBlank()) {

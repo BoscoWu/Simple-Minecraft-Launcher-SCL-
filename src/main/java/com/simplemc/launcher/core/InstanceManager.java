@@ -21,12 +21,7 @@ import java.util.concurrent.Future;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * 实例管理与整合包导入。
- *
- * <p>每个整合包都创建为独立实例目录（versions/&lt;id&gt;），
- * 通过 inheritsFrom 继承原版，模组配置互不干扰。</p>
- */
+
 public final class InstanceManager {
 
     private final Path mcDir;
@@ -35,13 +30,13 @@ public final class InstanceManager {
         this.mcDir = mcDir;
     }
 
-    /** 创建一个实例 */
+    
     public String createInstance(String baseVersion, String displayName, String loaderType)
             throws Exception {
-        // 直接用 mcDir 读版本 JSON，不要 new VersionManager(null)：
-        // 后者走 Constants.MC_DIR，如果 InstanceManager 被指定了
-        // 别的目录（测试 / 多实例场景）就会读错地方，
-        // 报「版本 xxx 未安装」。
+        
+        
+        
+        
         Path baseJson = mcDir.resolve("versions").resolve(baseVersion)
                 .resolve(baseVersion + ".json");
         if (!Files.isRegularFile(baseJson)) {
@@ -81,7 +76,7 @@ public final class InstanceManager {
         return id;
     }
 
-    /** 实例显示名（没有 sclModpack 就用目录名） */
+    
     public String displayName(String versionId) {
         try {
             VersionManager vm = new VersionManager(null);
@@ -93,13 +88,13 @@ public final class InstanceManager {
         }
     }
 
-    /** 解析实例的真实原版版本 */
+    
     public String resolveBaseVersion(String versionId) {
         if (versionId == null || versionId.isBlank()) return "";
         try {
-            // 直接用 mcDir 读，别走 Constants.MC_DIR：
-            // InstanceManager 可能被指定了别的目录，走全局常量会读错地方，
-            // 结果 fallback 到 stripLoaderSuffix 猜出错误的版本号。
+            
+            
+            
             String current = versionId;
             java.util.Set<String> seen = new java.util.LinkedHashSet<>();
             while (current != null && !current.isBlank() && seen.add(current)) {
@@ -120,13 +115,11 @@ public final class InstanceManager {
         return VersionManager.stripLoaderSuffix(versionId);
     }
 
-    // ---------------- 整合包导入 ----------------
+    
 
-    /**
-     * 导入整合包（.mrpack / .zip）。
-     *
-     * @return 新建的实例 ID
-     */
+    
+
+
     public String importModpack(Path archive, java.util.function.Consumer<String> stage)
             throws Exception {
         String name = archive.getFileName().toString().toLowerCase();
@@ -136,7 +129,7 @@ public final class InstanceManager {
         return importZip(archive, stage);
     }
 
-    /** 导入 Modrinth 整合包（.mrpack） */
+    
     private String importMrpack(Path mrpack, java.util.function.Consumer<String> stage)
             throws Exception {
         stage.accept("读取整合包清单...");
@@ -153,12 +146,9 @@ public final class InstanceManager {
         }
     }
 
-    /**
-     * 按 modrinth.index.json 导入（.mrpack 与含该清单的 zip 共用）。
-     *
-     * @param tempDir   已解压的目录
-     * @param indexFile modrinth.index.json
-     */
+    
+
+
     private String importMrpackIndex(Path tempDir, Path indexFile,
                                      Path sourceArchive,
                                      java.util.function.Consumer<String> stage)
@@ -190,25 +180,25 @@ public final class InstanceManager {
         stage.accept("整合包: " + packName + "（MC " + mcVersion
                 + (loaderType.isBlank() ? "" : " / " + loaderType) + "）");
 
-        // 安装基础版本 + 加载器
+        
         String baseId = installBase(mcVersion, loaderType, loaderVersion, stage);
 
-        // 创建实例
+        
         String instanceId = createInstance(baseId, packName, loaderType);
         Path versionDir = mcDir.resolve("versions").resolve(instanceId);
-        // 版本隔离后，游戏读的是 versions/<id>/game，
-        // 所以 mods / config / overrides 都必须放进 game 里，
-        // 放外层游戏根本看不到（之前整合包装完没模组就是这个原因）。
+        
+        
+        
         Path instanceDir = versionDir.resolve("game");
         Files.createDirectories(instanceDir);
 
-        // 下载 files，然后解压 overrides
-        //
-        // 分工：下载交给 Python（线程池并发，98 个文件 89 秒；
-        //       Java 的 8 线程要 180 秒）；
-        //       overrides 解压留在 Java（从已解压的临时目录复制只要几秒，
-        //       而 Python 从 zip 里逐个解压 6000+ 个小文件要 40 分钟 ——
-        //       Windows 下每个新建文件都会被 Defender 扫一遍）。
+        
+        
+        
+        
+        
+        
+        
         int ov = 0;
         boolean pythonOk = false;
         if (PythonDownloader.hasLauncherLib() && sourceArchive != null
@@ -241,15 +231,15 @@ public final class InstanceManager {
             downloadPackFiles(toDownload, instanceDir, stage);
         }
 
-        // overrides 两种下载方式都要复制
+        
         int ov1 = copyOverrides(tempDir, instanceDir, "overrides", stage);
         int ov2 = copyOverrides(tempDir, instanceDir, "client-overrides", stage);
         ov = ov1 + ov2;
 
-        // 记录实例元信息
+        
         updateInstanceMeta(instanceId, packName, loaderType, mcVersion);
 
-        // 统计实际落地了多少模组
+        
         long modCount = 0;
         Path modsDir = instanceDir.resolve("mods");
         if (Files.isDirectory(modsDir)) {
@@ -265,20 +255,15 @@ public final class InstanceManager {
         return instanceId;
     }
 
-    /** 判断是不是 zip 系格式（Python 侧用 zipfile 直接读） */
+    
     private static boolean isZipLike(Path p) {
         String n = p.getFileName().toString().toLowerCase();
         return n.endsWith(".mrpack") || n.endsWith(".zip");
     }
 
-    /**
-     * 下载整合包里的文件。
-     *
-     * <p>之前失败只打个 warn 就过去了，用户看到「导入完成」但模组不全。
-     * 现在统计成功/失败数量并汇报，同时带进度。</p>
-     *
-     * @return 成功下载的文件数
-     */
+    
+
+
     private int downloadPackFiles(List<JsonNode> files, Path instanceDir,
                                   java.util.function.Consumer<String> stage) {
         if (files.isEmpty()) return 0;
@@ -308,7 +293,7 @@ public final class InstanceManager {
                 Path dest = instanceDir.resolve(path).normalize();
                 if (!dest.startsWith(instanceDir)) {
                     done.incrementAndGet();
-                    continue;   // 防穿越
+                    continue;   
                 }
                 final String fName = dest.getFileName().toString();
                 final String fSha = sha1;
@@ -354,11 +339,9 @@ public final class InstanceManager {
         return ok.get();
     }
 
-    /**
-     * 把整合包里的 overrides 目录复制进实例。
-     *
-     * @return 复制了多少个文件
-     */
+    
+
+
     private int copyOverrides(Path tempDir, Path instanceDir, String sub,
                               java.util.function.Consumer<String> stage) throws Exception {
         Path src = tempDir.resolve(sub);
@@ -388,7 +371,7 @@ public final class InstanceManager {
         return count.get();
     }
 
-    /** 导入普通 zip（CurseForge 或通用） */
+    
     private String importZip(Path zip, java.util.function.Consumer<String> stage)
             throws Exception {
         stage.accept("分析压缩包结构...");
@@ -396,7 +379,7 @@ public final class InstanceManager {
         try {
             unzipAll(zip, tempDir);
 
-            // 1. CurseForge / Modrinth 清单
+            
             Path cfManifest = tempDir.resolve("manifest.json");
             if (Files.isRegularFile(cfManifest)) {
                 return importCurseForge(zip, tempDir, cfManifest, stage);
@@ -407,7 +390,7 @@ public final class InstanceManager {
                 return importMrpackIndex(tempDir, mrIndex, zip, stage);
             }
 
-            // 2. 包内的 Forge / NeoForge 安装器（很多整合包直接附带安装器）
+            
             Path installer = findLoaderInstaller(tempDir);
             String baseId;
             if (installer != null) {
@@ -415,7 +398,7 @@ public final class InstanceManager {
                 stage.accept("检测到加载器安装器: " + jarName);
                 baseId = runBundledInstaller(installer, jarName, stage);
             } else {
-                // 3. 通用：猜测 MC 版本，装原版
+                
                 String mcVersion = guessMcVersion(tempDir);
                 stage.accept("未找到整合包清单，按通用压缩包处理（MC " + mcVersion + "）");
                 baseId = installBase(mcVersion, "", "", stage);
@@ -423,12 +406,12 @@ public final class InstanceManager {
 
             String instanceId = createInstance(baseId,
                     zip.getFileName().toString().replaceAll("\\.[^.]+$", ""), "");
-            // 同样要放进 game 子目录，否则游戏读不到模组
+            
             Path instanceDir = mcDir.resolve("versions").resolve(instanceId).resolve("game");
             Files.createDirectories(instanceDir);
 
             stage.accept("解压内容到实例目录...");
-            // 跳过安装器本身和清单，避免把 jar 塞进实例根目录
+            
             String installerName = installer == null ? null : installer.getFileName().toString();
             java.util.concurrent.atomic.AtomicInteger copied =
                     new java.util.concurrent.atomic.AtomicInteger();
@@ -462,11 +445,9 @@ public final class InstanceManager {
         }
     }
 
-    /**
-     * 在解压目录里找 Forge / NeoForge 的安装器 jar。
-     *
-     * <p>识别规则：文件名同时含加载器名与 installer / `universal` / 典型版本号。</p>
-     */
+    
+
+
     private Path findLoaderInstaller(Path dir) {
         try (var s = Files.walk(dir, 3)) {
             return s.filter(Files::isRegularFile)
@@ -475,7 +456,7 @@ public final class InstanceManager {
                         String n = p.getFileName().toString().toLowerCase();
                         boolean isLoader = n.contains("forge") || n.contains("neoforge");
                         boolean isInstaller = n.contains("installer") || n.contains("universal");
-                        // 排除普通的 mod jar（比如 mods/ 目录下的）
+                        
                         String path = p.toString().replace('\\', '/').toLowerCase();
                         boolean inMods = path.contains("/mods/");
                         return isLoader && isInstaller && !inMods;
@@ -486,11 +467,9 @@ public final class InstanceManager {
         }
     }
 
-    /**
-     * 运行整合包自带的加载器安装器。
-     *
-     * @return 安装后的版本 ID
-     */
+    
+
+
     private String runBundledInstaller(Path installer, String jarName,
                                        java.util.function.Consumer<String> stage)
             throws Exception {
@@ -522,7 +501,7 @@ public final class InstanceManager {
                     + p.exitValue() + ")\n" + tail);
         }
 
-        // 找最新生成的版本目录
+        
         String fromName = jarName.replaceAll("(?i)[-_]?(installer|universal)?\\.jar$", "");
         String id = findNewestLoaderVersion();
         stage.accept("加载器安装完成: " + (id != null ? id : fromName));
@@ -530,7 +509,7 @@ public final class InstanceManager {
         throw new IllegalStateException("安装器已运行但找不到生成的版本目录");
     }
 
-    /** 在 versions/ 下找最近修改的 forge/neoforge 版本目录 */
+    
     private String findNewestLoaderVersion() {
         Path vdir = mcDir.resolve("versions");
         if (!Files.isDirectory(vdir)) return null;
@@ -556,9 +535,9 @@ public final class InstanceManager {
         }
     }
 
-    /**
-     * 确保 launcher_profiles.json 存在（Forge/NeoForge 安装器需要）。
-     */
+    
+
+
     private void ensureLauncherProfiles() {
         try {
             Files.createDirectories(mcDir);
@@ -568,7 +547,7 @@ public final class InstanceManager {
                     Http.MAPPER.readTree(Files.readAllBytes(file));
                     return;
                 } catch (Exception ignored) {
-                    // 损坏，重建
+                    
                 }
             }
             Files.writeString(file, "{\n"
@@ -626,14 +605,14 @@ public final class InstanceManager {
         stage.accept("CurseForge 整合包: " + name + "（MC " + mcVersion + "）");
         String baseId = installBase(mcVersion, loaderType, loaderVersion, stage);
         String instanceId = createInstance(baseId, name, loaderType);
-        // 版本隔离后游戏读 versions/<id>/game，内容必须放这里
+        
         Path instanceDir = mcDir.resolve("versions").resolve(instanceId).resolve("game");
         Files.createDirectories(instanceDir);
 
-        // overrides 目录
+        
         copyOverrides(tempDir, instanceDir, "overrides", stage);
 
-        // 按 manifest 的文件列表自动下载模组
+        
         JsonNode files = manifest.path("files");
         int total = 0, ok = 0;
         if (files.isArray() && !files.isEmpty()) {
@@ -644,7 +623,7 @@ public final class InstanceManager {
 
         int failed = total - ok;
         if (failed > 0) {
-            // 下不下来的才留清单，方便用户手动补
+            
             writeCurseForgeList(instanceDir, files);
             stage.accept("整合包导入完成，" + failed + " 个文件未能下载（已生成清单）");
             Log.warn("CurseForge 整合包 " + name + "：" + failed + "/" + total
@@ -657,19 +636,9 @@ public final class InstanceManager {
         return instanceId;
     }
 
-    /**
-     * 按 CurseForge 的 CDN 规则下载整合包文件。
-     *
-     * <p>manifest 里只给了 {@code projectID} / {@code fileID}，不直接给下载地址。
-     * CurseForge 的文件 CDN 遵循固定规则（不需要 API Key）：</p>
-     * <pre>
-     * https://edge.forgecdn.net/files/{fileID/1000}/{fileID%1000}/{filename}
-     * </pre>
-     * <p>例如 fileID=4755384、filename=SpecificSlots-1.0.0.jar →
-     * {@code https://edge.forgecdn.net/files/4755/384/SpecificSlots-1.0.0.jar}</p>
-     *
-     * @return 成功下载的数量
-     */
+    
+
+
     private int downloadCurseForgeFiles(JsonNode files, Path instanceDir,
                                         java.util.function.Consumer<String> stage) {
         List<JsonNode> list = new ArrayList<>();
@@ -694,15 +663,15 @@ public final class InstanceManager {
                     continue;
                 }
 
-                // path 形如 "mods/xxx.jar"，可能带子目录
+                
                 Path dest = instanceDir.resolve(path).normalize();
                 if (!dest.startsWith(instanceDir)) {
                     done.incrementAndGet();
-                    continue;   // 防穿越
+                    continue;   
                 }
                 String fileName = dest.getFileName().toString();
 
-                // 构造 CDN 地址
+                
                 long a = fileId / 1000;
                 long b = fileId % 1000;
                 String encoded = java.net.URLEncoder.encode(fileName,
@@ -712,7 +681,7 @@ public final class InstanceManager {
                         "https://mediafilez.forgecdn.net/files/" + a + "/" + b + "/" + encoded
                 );
 
-                // manifest 里若给了 fileSize 可以校验大小，有 sha1 更好
+                
                 String sha1 = f.path("hashes").path("sha1").asText("");
 
                 futures.add(pool.submit(() -> {
@@ -755,7 +724,7 @@ public final class InstanceManager {
         return ok.get();
     }
 
-    /** 生成手动下载清单（只在下失败时用） */
+    
     private void writeCurseForgeList(Path instanceDir, JsonNode files) {
         try {
             StringBuilder sb = new StringBuilder();
@@ -766,7 +735,7 @@ public final class InstanceManager {
                 String path = f.path("path").asText("");
                 if (path.isBlank() || fileId <= 0) continue;
                 Path dest = instanceDir.resolve(path).normalize();
-                if (Files.isRegularFile(dest)) continue;   // 已下载成功的跳过
+                if (Files.isRegularFile(dest)) continue;   
                 String fileName = dest.getFileName().toString();
                 String encoded = java.net.URLEncoder.encode(fileName,
                         StandardCharsets.UTF_8).replace("+", "%20");
@@ -782,16 +751,14 @@ public final class InstanceManager {
         }
     }
 
-    /** 安装基础版本 + 加载器，返回可用的版本 ID */
-    /**
-     * 安装基础版本 + 加载器，返回可用的版本 ID。
-     *
-     * <p>供整包在线安装等场景复用。加载器类型为空表示只装原版。</p>
-     */
+    
+    
+
+
     public String installBase(String mcVersion, String loaderType, String loaderVersion,
                                java.util.function.Consumer<String> stage) throws Exception {
-        // 优先用 Python（minecraft-launcher-lib）：更快、更省内存，
-        // 而且原版安装的细节（natives、资源、Java 运行时）它都处理好了。
+        
+        
         boolean usePython = PythonDownloader.hasLauncherLib();
         if (usePython) {
             try {
@@ -830,8 +797,8 @@ public final class InstanceManager {
                 JavaManager.requiredJavaMajor(mcVersion));
         String javaBin = java != null ? java.path() : "java";
 
-        // 加载器也优先走 Python（Fabric/Quilt/Forge 库原生支持；
-        // NeoForge 我们用 forgecdn 源自己实现）
+        
+        
         if (usePython && !"optifine".equalsIgnoreCase(loaderType)) {
             try {
                 stage.accept("（Python 下载器）安装 " + loaderType);
@@ -871,12 +838,9 @@ public final class InstanceManager {
         };
     }
 
-    /**
-     * 在 versions 目录里找 Python 刚装好的加载器版本 ID。
-     *
-     * <p>各加载器的命名规则不同：
-     * fabric-loader-x.y.z-MC、neoforge-a.b.c、1.21.1-forge-52.1.21。</p>
-     */
+    
+
+
     private String findInstalledLoaderVersion(String loaderType, String mcVersion,
                                               String loaderVersion) {
         Path verDir = mcDir.resolve("versions");
@@ -908,7 +872,7 @@ public final class InstanceManager {
                 }
             }
             if (matches.isEmpty()) return null;
-            // 多个时取名字最长的（通常带完整版本号）
+            
             matches.sort((a, b) -> Integer.compare(b.length(), a.length()));
             return matches.get(0);
         } catch (Exception e) {
@@ -931,9 +895,9 @@ public final class InstanceManager {
         }
     }
 
-    /** 从目录结构猜测 MC 版本 */
+    
     private String guessMcVersion(Path dir) {
-        // 尝试从 mods 里的 jar 文件名推断
+        
         String latest = "1.21.1";
         try (var s = Files.walk(dir, 4)) {
             var jars = s.filter(p -> p.toString().endsWith(".jar"))
@@ -949,21 +913,11 @@ public final class InstanceManager {
         return latest;
     }
 
-    // ---------------- zip 工具 ----------------
+    
 
-    /**
-     * 解压整个压缩包。
-     *
-     * <p><b>编码是个坑</b>：Windows 上打的中文压缩包，条目名通常是 GBK，
-     * 而 Java 的 {@code new ZipFile(file)} 默认按 UTF-8 解析，
-     * 直接抛</p>
-     * <pre>
-     * ZipException: invalid CEN header (bad entry name or comment)
-     * </pre>
-     * <p>{@code ZipInputStream} 也不行（读到第一个中文名就
-     * {@code malformed input}）。所以这里用 {@code ZipFile + GBK}，
-     * 失败再退回 UTF-8。</p>
-     */
+    
+
+
     private static void unzipAll(Path zip, Path dest) throws Exception {
         ZipFile zf = null;
         Exception first = null;
@@ -990,7 +944,7 @@ public final class InstanceManager {
             while (entries.hasMoreElements()) {
                 ZipEntry e = entries.nextElement();
                 Path out = dest.resolve(e.getName()).normalize();
-                if (!out.startsWith(dest)) continue;   // 防目录穿越
+                if (!out.startsWith(dest)) continue;   
                 if (e.isDirectory()) {
                     Files.createDirectories(out);
                 } else {
