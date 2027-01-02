@@ -106,6 +106,27 @@ public final class Theme {
         .win-btn-close:hover {
             -fx-background-color: #e81123;
         }
+        /* Windows 原生风格标题栏按钮：46px 宽、全高、悬停半透明高亮 */
+        .win-btn-win {
+            -fx-pref-width: 46;
+            -fx-min-width: 46;
+            -fx-max-width: 46;
+            -fx-pref-height: 30;
+            -fx-min-height: 30;
+            -fx-max-height: 30;
+        }
+        .win-btn-win:hover {
+            -fx-background-color: rgba(255, 255, 255, 0.18);
+        }
+        .win-btn-win:pressed {
+            -fx-background-color: rgba(255, 255, 255, 0.28);
+        }
+        .win-btn-close.win-btn-win:hover {
+            -fx-background-color: #e81123;
+        }
+        .win-btn-close.win-btn-win:pressed {
+            -fx-background-color: #c50f1f;
+        }
 
         /* ---------- 侧边栏 ---------- */
         .sidebar {

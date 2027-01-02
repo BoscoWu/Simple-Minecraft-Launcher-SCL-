@@ -359,7 +359,7 @@ public final class MainWindow {
             // Windows / Linux：用矢量图标画窗口按钮，各系统都能正常显示（macOS 用原生红绿灯）
             Button min = new Button();
             min.getStyleClass().addAll("win-btn");
-            min.setGraphic(UiIcons.icon("minimize", 12, "#ffffff"));
+            min.setGraphic(windowGlyph("minimize"));
             min.setTooltip(new javafx.scene.control.Tooltip("最小化"));
             min.setFocusTraversable(false);
             min.setOnAction(e -> stage.setIconified(true));
@@ -372,10 +372,18 @@ public final class MainWindow {
 
             Button close = new Button();
             close.getStyleClass().addAll("win-btn", "win-btn-close");
-            close.setGraphic(UiIcons.icon("close", 12, "#ffffff"));
+            close.setGraphic(windowGlyph("close"));
             close.setTooltip(new javafx.scene.control.Tooltip("关闭"));
             close.setFocusTraversable(false);
             close.setOnAction(e -> closeApp());
+
+            // Windows 使用 46px 宽、全高、悬停半透明高亮的原生式窗口按钮；
+            // Linux 保持 40px；macOS 走原生红绿灯，不会进入这里
+            if (Constants.isWindows()) {
+                min.getStyleClass().add("win-btn-win");
+                max.getStyleClass().add("win-btn-win");
+                close.getStyleClass().add("win-btn-win");
+            }
 
             bar.getChildren().addAll(min, max, close);
 
@@ -426,9 +434,37 @@ public final class MainWindow {
     /** 根据窗口最大化状态切换最大化按钮的图标和提示文字 */
     private void updateMaxButton(boolean maximized) {
         if (maxButton == null) return;
-        maxButton.setGraphic(UiIcons.icon(maximized ? "restore" : "maximize", 12, "#ffffff"));
+        maxButton.setGraphic(windowGlyph(maximized ? "restore" : "maximize"));
         maxButton.setTooltip(new javafx.scene.control.Tooltip(maximized ? "向下还原" : "最大化"));
         maxButton.setAccessibleText(maximized ? "还原" : "最大化");
+    }
+
+    /**
+     * 窗口右上角按钮图标（10x10 坐标系，1px 细线，像素对齐）。
+     *
+     * <p>不用字体字符「— □ ×」，也不放大 24 单位图标，避免不同系统/缩放下
+     * 线条发虚或字形不一致；最小化、最大化、还原、关闭均按系统标题栏比例绘制。</p>
+     */
+    private static javafx.scene.layout.StackPane windowGlyph(String kind) {
+        javafx.scene.shape.SVGPath p = new javafx.scene.shape.SVGPath();
+        p.setContent(switch (kind == null ? "" : kind) {
+            case "minimize" -> "M0.5 5.5h9";
+            case "maximize" -> "M0.5 0.5h9v9h-9z";
+            case "restore" -> "M3.5 3.5h6v6h-6z M1.5 1.5h5v2 M1.5 1.5v5h2";
+            default -> "M0.5 0.5l9 9 M9.5 0.5l-9 9";
+        });
+        p.setFill(javafx.scene.paint.Color.TRANSPARENT);
+        p.setStroke(javafx.scene.paint.Color.WHITE);
+        p.setStrokeWidth(1.0);
+        p.setStrokeLineCap(javafx.scene.shape.StrokeLineCap.BUTT);
+        p.setStrokeLineJoin(javafx.scene.shape.StrokeLineJoin.MITER);
+        p.setMouseTransparent(true);
+        javafx.scene.layout.StackPane box = new javafx.scene.layout.StackPane(p);
+        box.setMinSize(10, 10);
+        box.setPrefSize(10, 10);
+        box.setMaxSize(10, 10);
+        box.setPickOnBounds(false);
+        return box;
     }
 
     /**

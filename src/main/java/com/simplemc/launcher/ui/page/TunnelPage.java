@@ -16,6 +16,8 @@ import javafx.scene.layout.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -39,6 +41,8 @@ public final class TunnelPage {
     private HBox addressRow;
     private String addressKey = "";
     private List<TunnelApi.Tunnel> lastTunnels = List.of();
+    /** 已启动隧道的连接地址缓存（列表接口不返回地址时用配置里的 serverAddr/remotePort） */
+    private final Map<String, String> runningAddresses = new ConcurrentHashMap<>();
     private ComboBox<TunnelApi.Provider> providerCombo;
     private TextField tokenField;
     private TextField userField;
@@ -177,6 +181,7 @@ public final class TunnelPage {
         stopAll.getStyleClass().add("btn-gray");
         stopAll.setOnAction(e -> {
             FrpRunner.stopAll();
+            runningAddresses.clear();
             addressKey = "";
             hideAddress();
             setStatus("已停止全部隧道", false);
@@ -329,7 +334,9 @@ public final class TunnelPage {
             VBox nameBox = new VBox(2, name);
             HBox.setHgrow(nameBox, Priority.ALWAYS);
             nameBox.setMinWidth(0);
-            String resolvedAddr = tunnelAddress(t, nodes);
+            String rowKey = providerCombo.getValue() == null ? ""
+                    : providerCombo.getValue().name() + "-" + t.id;
+            String resolvedAddr = resolvedAddress(t, nodes, rowKey);
             if (!resolvedAddr.isBlank()) {
                 Label addr = new Label("连接地址: " + resolvedAddr);
                 addr.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.PRIMARY + ";");
@@ -366,6 +373,7 @@ public final class TunnelPage {
             start.setOnAction(e -> {
                 if (FrpRunner.isRunning(key)) {
                     FrpRunner.stop(key);
+                    runningAddresses.remove(key);
                     setStatus("已停止 " + t.name, false);
                     renderTunnels(tunnels);
                 } else {
@@ -437,6 +445,74 @@ public final class TunnelPage {
         addressRow.setManaged(false);
     }
 
+    /** 优先用隧道/节点信息；取不到时用启动时从 frpc 配置解析出的地址 */
+    private String resolvedAddress(TunnelApi.Tunnel t, List<TunnelApi.Node> nodes, String key) {
+        String a = tunnelAddress(t, nodes);
+        if (a.isBlank() && key != null) {
+            a = runningAddresses.getOrDefault(key, "");
+        }
+        return a;
+    }
+
+    /**
+     * 从 frpc 配置里解析连接地址。
+     *
+     * <p>ME Frp / MSL 的列表接口对 TCP 隧道经常不返回 connectAddress，
+     * 但 frpc 配置里的 serverAddr + remotePort 就是实际连接地址；
+     * HTTP/HTTPS 则尝试 customDomains / domain。</p>
+     */
+    private static String addressFromFrpcConfig(String cfg, TunnelApi.Tunnel t) {
+        if (cfg == null || cfg.isBlank()) return "";
+        String server = firstRegex(cfg,
+                "(?im)^\\s*server_?addr(?:ess)?\\s*=\\s*\"?([^\"'\\r\\n]+?)\"?\\s*$");
+        if (server == null) server = "";
+        server = server.trim();
+        String type = t == null || t.type == null ? "" : t.type.toLowerCase();
+        if (type.isBlank()) {
+            String pt = firstRegex(cfg, "(?im)^\\s*type\\s*=\\s*\"?([A-Za-z]+)");
+            if (pt != null) type = pt.toLowerCase();
+        }
+        if (type.isBlank() || "tcp".equals(type) || "udp".equals(type)) {
+            int port = t == null ? 0 : t.remotePort;
+            if (port <= 0) {
+                String ps = firstRegex(cfg, "(?im)^\\s*remote_?port\\s*=\\s*\"?(\\d+)");
+                if (ps != null) {
+                    try {
+                        port = Integer.parseInt(ps);
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            if (!server.isBlank() && port > 0) return server + ":" + port;
+            return "";
+        }
+        // HTTP / HTTPS：customDomains = ["a.com"] 或 domain = "a.com"
+        String list = firstRegex(cfg, "(?is)custom_?domains\\s*=\\s*\\[([^\\]]*)\\]");
+        if (list != null) {
+            java.util.regex.Matcher qm = java.util.regex.Pattern
+                    .compile("\"([^\"]+)\"|'([^']+)'").matcher(list);
+            if (qm.find()) {
+                String d = qm.group(1) != null ? qm.group(1) : qm.group(2);
+                if (d != null && !d.isBlank()) return d.trim();
+            }
+        }
+        String dom = firstRegex(cfg,
+                "(?im)^\\s*(?:domain|bind_?domain)\\s*=\\s*\"?([^\"'\\r\\n\\s]+)");
+        return dom == null ? "" : dom.trim();
+    }
+
+    private static String firstRegex(String text, String regex) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(regex).matcher(text);
+            if (m.find()) {
+                String g = m.group(1);
+                return g == null ? null : g.trim();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     private void updateRunningAddress(List<TunnelApi.Tunnel> tunnels) {
         if (providerCombo.getValue() == null || tunnels == null) return;
         List<TunnelApi.Node> nodes = new ArrayList<>(nodeCombo.getItems());
@@ -447,7 +523,7 @@ public final class TunnelPage {
             String key = providerCombo.getValue().name() + "-" + t.id;
             if (!FrpRunner.isRunning(key)) continue;
             anyRunning = true;
-            String a = tunnelAddress(t, nodes);
+            String a = resolvedAddress(t, nodes, key);
             if (a.isBlank()) continue;
             if (key.equals(addressKey)) {
                 showAddress(key, a);
@@ -483,7 +559,10 @@ public final class TunnelPage {
                 String cfg = TunnelApi.config(p, tok, t);
                 appendLogPlatform("[系统] 启动隧道 " + t.name + "，配置 " + cfg.length() + " 字符");
                 FrpRunner.start(key, cfg, line -> Platform.runLater(() -> appendLog(line)));
-                final String addr = tunnelAddress(t, nodes);
+                String resolved = tunnelAddress(t, nodes);
+                if (resolved.isBlank()) resolved = addressFromFrpcConfig(cfg, t);
+                final String addr = resolved;
+                if (!addr.isBlank()) runningAddresses.put(key, addr);
                 Platform.runLater(() -> {
                     if (!addr.isBlank()) {
                         showAddress(key, addr);
