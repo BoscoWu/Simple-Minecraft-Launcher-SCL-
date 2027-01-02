@@ -88,6 +88,12 @@ public final class McModSearch {
 
     
     public static List<Modrinth.Hit> searchMods(String query, int limit) {
+        return searchMods(query, limit, null, null, null, null);
+    }
+
+    public static List<Modrinth.Hit> searchMods(String query, int limit,
+                                                String gameVersion, String loader,
+                                                String tag, String sort) {
         List<Modrinth.Hit> hits = new ArrayList<>();
         if (query == null || query.isBlank() || limit <= 0) return hits;
         try {
@@ -102,29 +108,32 @@ public final class McModSearch {
             for (Result r : need) {
                 futures.add(java.util.concurrent.CompletableFuture.supplyAsync(() -> {
                     try {
-                        return Modrinth.fetchProject(r.slug());
+                        return Modrinth.fetchProject(r.slug(), gameVersion, loader, tag);
                     } catch (Exception e) {
                         Log.warn("MC百科结果转 Modrinth 失败 " + r.slug() + ": " + e.getMessage());
                         return null;
                     }
                 }));
             }
-            for (int i = 0; i < need.size() && hits.size() < limit; i++) {
+            int want = limit * 2;
+            for (int i = 0; i < need.size() && hits.size() < want; i++) {
                 try {
-                    Modrinth.Hit h = futures.get(i).get(20, java.util.concurrent.TimeUnit.SECONDS);
+                    Modrinth.Hit h = futures.get(i).get(30, java.util.concurrent.TimeUnit.SECONDS);
                     if (h == null) continue;
                     register(h.slug(), h.title(), need.get(i).chinese());
                     hits.add(h);
                 } catch (Exception ignored) {
                 }
             }
+            if ("downloads".equalsIgnoreCase(sort)) {
+                hits.sort((a, b) -> Long.compare(b.downloads(), a.downloads()));
+            }
         } catch (Exception e) {
             Log.warn("MC百科搜索失败: " + e.getMessage());
         }
-        return hits;
+        return hits.size() > limit ? new ArrayList<>(hits.subList(0, limit)) : hits;
     }
 
-    
     public static List<Result> lookup(String query, int maxResults) throws Exception {
         String html = fetch(SITE + "/s?key=" + URLEncoder.encode(query.trim(), StandardCharsets.UTF_8));
         List<String[]> candidates = new ArrayList<>();

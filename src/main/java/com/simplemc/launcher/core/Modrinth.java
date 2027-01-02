@@ -100,7 +100,8 @@ public final class Modrinth {
         
         
         if (category == Category.MOD && ChineseAlias.hasCjk(query)) {
-            List<Hit> wiki = McModSearch.searchMods(query, Math.min(limit, 12));
+            List<Hit> wiki = McModSearch.searchMods(query, Math.min(limit, 12),
+                    gameVersion, loader, tag, sort);
             if (!wiki.isEmpty()) {
                 Log.info("MC百科中文搜索「" + query.trim() + "」→ " + wiki.size() + " 个结果");
                 return wiki;
@@ -194,10 +195,46 @@ public final class Modrinth {
 
     
     public static Hit fetchProject(String slugOrId) throws Exception {
-        JsonNode p = Http.fetchJson(API + "/project/"
-                        + URLEncoder.encode(slugOrId, StandardCharsets.UTF_8),
+        return fetchProject(slugOrId, null, null, null);
+    }
+
+    public static Hit fetchProject(String slugOrId, String gameVersion,
+                                   String loader, String tag) throws Exception {
+        String enc = URLEncoder.encode(slugOrId, StandardCharsets.UTF_8);
+        JsonNode p = Http.fetchJson(API + "/project/" + enc,
                 Duration.ofSeconds(20), null);
         if (p == null || !p.has("id")) return null;
+        if (tag != null && !tag.isBlank()) {
+            boolean hit = false;
+            JsonNode cats = p.path("categories");
+            if (cats.isArray()) {
+                for (JsonNode cat : cats) {
+                    if (tag.equalsIgnoreCase(cat.asText(""))) {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            if (!hit) return null;
+        }
+        boolean haveVer = gameVersion != null && !gameVersion.isBlank();
+        boolean haveLoader = loader != null && !loader.isBlank();
+        if (haveVer || haveLoader) {
+            StringBuilder url = new StringBuilder(API).append("/project/")
+                    .append(enc).append("/version");
+            List<String> q = new ArrayList<>();
+            if (haveVer) {
+                q.add("game_versions=" + URLEncoder.encode(
+                        "[\"" + gameVersion + "\"]", StandardCharsets.UTF_8));
+            }
+            if (haveLoader) {
+                q.add("loaders=" + URLEncoder.encode(
+                        "[\"" + loader.toLowerCase() + "\"]", StandardCharsets.UTF_8));
+            }
+            url.append('?').append(String.join("&", q));
+            JsonNode arr = Http.fetchJson(url.toString(), Duration.ofSeconds(20), null);
+            if (!arr.isArray() || arr.isEmpty()) return null;
+        }
         return new Hit(
                 p.path("id").asText(""),
                 p.path("slug").asText(slugOrId),
