@@ -14,6 +14,7 @@ import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.*;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
@@ -33,6 +34,11 @@ public final class TunnelPage {
     private final Label statusLabel = new Label("");
     private final TextArea logArea = new TextArea();
     private final Label creditLabel = new Label("");
+    private final Label addressLabel = new Label();
+    private final Button copyAddressBtn = new Button("复制地址");
+    private HBox addressRow;
+    private String addressKey = "";
+    private List<TunnelApi.Tunnel> lastTunnels = List.of();
     private ComboBox<TunnelApi.Provider> providerCombo;
     private TextField tokenField;
     private TextField userField;
@@ -95,6 +101,34 @@ public final class TunnelPage {
         statusLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
         page.getChildren().add(statusLabel);
 
+        // 连接地址卡片：隧道启动后显示，带复制按钮
+        addressRow = new HBox(8);
+        addressRow.setAlignment(Pos.CENTER_LEFT);
+        addressRow.setPadding(new Insets(8, 10, 8, 10));
+        addressRow.setStyle("-fx-background-color: white; -fx-background-radius: 8;"
+                + "-fx-border-color: " + Theme.BORDER_LIGHT + "; -fx-border-radius: 8;");
+        Label addrTitle = new Label("连接地址");
+        addrTitle.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.TEXT_MUTED + ";");
+        addressLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: "
+                + Theme.PRIMARY + ";");
+        copyAddressBtn.getStyleClass().add("btn-default");
+        copyAddressBtn.setStyle("-fx-padding: 3 12 3 12; -fx-font-size: 12px;");
+        copyAddressBtn.setOnAction(e -> {
+            String a = addressLabel.getText();
+            if (a != null && !a.isBlank() && !a.startsWith("暂未")) {
+                ClipboardContent cc = new ClipboardContent();
+                cc.putString(a.trim());
+                Clipboard.getSystemClipboard().setContent(cc);
+                window.setStatus("已复制连接地址");
+            }
+        });
+        Region addrSpacer = new Region();
+        HBox.setHgrow(addrSpacer, Priority.ALWAYS);
+        addressRow.getChildren().addAll(addrTitle, addressLabel, addrSpacer, copyAddressBtn);
+        addressRow.setVisible(false);
+        addressRow.setManaged(false);
+        page.getChildren().add(addressRow);
+
         // ---------- 创建隧道 ----------
         HBox createRow = new HBox(8);
         createRow.setAlignment(Pos.CENTER_LEFT);
@@ -143,7 +177,10 @@ public final class TunnelPage {
         stopAll.getStyleClass().add("btn-gray");
         stopAll.setOnAction(e -> {
             FrpRunner.stopAll();
+            addressKey = "";
+            hideAddress();
             setStatus("已停止全部隧道", false);
+            if (!lastTunnels.isEmpty()) renderTunnels(lastTunnels);
         });
         page.getChildren().addAll(logArea, stopAll);
         Label hint = new Label("提示：创建隧道只改面板配置；实际转发需要 frpc，"
@@ -169,6 +206,9 @@ public final class TunnelPage {
             loginBtn.setManaged(openfrp);
             nodeCombo.getItems().clear();
             tunnelListBox.getChildren().clear();
+            lastTunnels = List.of();
+            addressKey = "";
+            hideAddress();
             statusLabel.setText("");
             updateCredit();
             tokenField.setText(config.getString(tokenKey(b)));
@@ -266,6 +306,8 @@ public final class TunnelPage {
     }
 
     private void renderTunnels(List<TunnelApi.Tunnel> tunnels) {
+        lastTunnels = tunnels == null ? List.of() : tunnels;
+        List<TunnelApi.Node> nodes = new ArrayList<>(nodeCombo.getItems());
         tunnelListBox.getChildren().clear();
         if (tunnels.isEmpty()) {
             Label empty = new Label("还没有隧道，可以在上面创建一条");
@@ -284,17 +326,25 @@ public final class TunnelPage {
             Label name = new Label(t.toString());
             name.setStyle("-fx-font-size: 13px; -fx-text-fill: " + Theme.TEXT + ";");
             name.setMaxWidth(Double.MAX_VALUE);
-            HBox.setHgrow(name, Priority.ALWAYS);
+            VBox nameBox = new VBox(2, name);
+            HBox.setHgrow(nameBox, Priority.ALWAYS);
+            nameBox.setMinWidth(0);
+            String resolvedAddr = tunnelAddress(t, nodes);
+            if (!resolvedAddr.isBlank()) {
+                Label addr = new Label("连接地址: " + resolvedAddr);
+                addr.setStyle("-fx-font-size: 12px; -fx-text-fill: " + Theme.PRIMARY + ";");
+                addr.setWrapText(true);
+                nameBox.getChildren().add(addr);
+            }
 
-            if (!t.connectAddress.isBlank()) {
+            if (!resolvedAddr.isBlank()) {
                 Button copy = new Button("复制地址");
                 copy.getStyleClass().add("btn-default");
                 copy.setStyle("-fx-padding: 3 10 3 10; -fx-font-size: 12px;");
+                final String copyAddr = resolvedAddr;
                 copy.setOnAction(e -> {
                     ClipboardContent cc = new ClipboardContent();
-                    cc.putString(t.connectAddress
-                            + (t.type.equalsIgnoreCase("tcp")
-                            ? ":" + t.remotePort : ""));
+                    cc.putString(copyAddr);
                     Clipboard.getSystemClipboard().setContent(cc);
                     window.setStatus("已复制连接地址");
                 });
@@ -307,7 +357,7 @@ public final class TunnelPage {
             del.setOnAction(e -> doDelete(t));
             row.getChildren().add(del);
 
-            row.getChildren().add(0, name);
+            row.getChildren().add(0, nameBox);
             String key = providerCombo.getValue().name() + "-" + t.id;
             boolean running = FrpRunner.isRunning(key);
             Button start = new Button(running ? "停止" : "启动");
@@ -325,6 +375,96 @@ public final class TunnelPage {
             row.getChildren().add(0, start);
             tunnelListBox.getChildren().add(row);
         }
+        // 刷新正在运行隧道的连接地址卡片
+        updateRunningAddress(tunnels);
+    }
+
+    /** 从隧道信息 / 节点信息解析公开连接地址 */
+    private static String tunnelAddress(TunnelApi.Tunnel t, List<TunnelApi.Node> nodes) {
+        if (t == null) return "";
+        String addr = t.connectAddress == null ? "" : t.connectAddress.trim();
+        boolean tcp = t.type == null || t.type.isBlank() || "tcp".equalsIgnoreCase(t.type);
+        if (!addr.isBlank()) {
+            if (tcp && t.remotePort > 0 && !hasPort(addr)) addr = addr + ":" + t.remotePort;
+            return addr;
+        }
+        String host = "";
+        if (nodes != null) {
+            for (TunnelApi.Node n : nodes) {
+                if (n == null) continue;
+                if ((!t.nodeId.isBlank() && t.nodeId.equals(n.id))
+                        || (!t.nodeName.isBlank() && t.nodeName.equals(n.name))) {
+                    host = n.host == null ? "" : n.host.trim();
+                    break;
+                }
+            }
+        }
+        if (!host.isBlank() && !host.contains("无权")) {
+            return host + (t.remotePort > 0 ? ":" + t.remotePort : "");
+        }
+        return "";
+    }
+
+    private static boolean hasPort(String addr) {
+        if (addr == null) return false;
+        String s = addr.trim();
+        if (s.startsWith("[")) {
+            int end = s.indexOf("]:");
+            return end >= 0;
+        }
+        int i = s.lastIndexOf(':');
+        if (i <= 0 || i == s.length() - 1) return false;
+        for (int k = i + 1; k < s.length(); k++) {
+            if (!Character.isDigit(s.charAt(k))) return false;
+        }
+        return true;
+    }
+
+    private void showAddress(String key, String addr) {
+        addressKey = key == null ? "" : key;
+        boolean known = addr != null && !addr.isBlank();
+        addressLabel.setText(known ? addr.trim() : "暂未获取到连接地址，请点「加载」刷新");
+        addressLabel.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: "
+                + (known ? Theme.PRIMARY : Theme.TEXT_MUTED) + ";");
+        copyAddressBtn.setVisible(known);
+        copyAddressBtn.setManaged(known);
+        addressRow.setVisible(true);
+        addressRow.setManaged(true);
+    }
+
+    private void hideAddress() {
+        addressRow.setVisible(false);
+        addressRow.setManaged(false);
+    }
+
+    private void updateRunningAddress(List<TunnelApi.Tunnel> tunnels) {
+        if (providerCombo.getValue() == null || tunnels == null) return;
+        List<TunnelApi.Node> nodes = new ArrayList<>(nodeCombo.getItems());
+        String fallbackKey = null;
+        String fallbackAddr = null;
+        boolean anyRunning = false;
+        for (TunnelApi.Tunnel t : tunnels) {
+            String key = providerCombo.getValue().name() + "-" + t.id;
+            if (!FrpRunner.isRunning(key)) continue;
+            anyRunning = true;
+            String a = tunnelAddress(t, nodes);
+            if (a.isBlank()) continue;
+            if (key.equals(addressKey)) {
+                showAddress(key, a);
+                return;
+            }
+            if (fallbackAddr == null) {
+                fallbackKey = key;
+                fallbackAddr = a;
+            }
+        }
+        if (fallbackAddr != null) {
+            showAddress(fallbackKey, fallbackAddr);
+        } else if (anyRunning) {
+            showAddress(addressKey, "");
+        } else {
+            hideAddress();
+        }
     }
 
     private void appendLog(String line) {
@@ -336,14 +476,22 @@ public final class TunnelPage {
         TunnelApi.Provider p = providerCombo.getValue();
         String tok = token();
         String key = p.name() + "-" + t.id;
+        final List<TunnelApi.Node> nodes = new ArrayList<>(nodeCombo.getItems());
         setStatus("正在获取配置并启动 " + t.name + " ...", false);
         CompletableFuture.runAsync(() -> {
             try {
                 String cfg = TunnelApi.config(p, tok, t);
                 appendLogPlatform("[系统] 启动隧道 " + t.name + "，配置 " + cfg.length() + " 字符");
                 FrpRunner.start(key, cfg, line -> Platform.runLater(() -> appendLog(line)));
+                final String addr = tunnelAddress(t, nodes);
                 Platform.runLater(() -> {
-                    setStatus("已启动: " + t.name, false);
+                    if (!addr.isBlank()) {
+                        showAddress(key, addr);
+                        setStatus("已启动: " + t.name + "  ·  " + addr, false);
+                    } else {
+                        showAddress(key, "");
+                        setStatus("已启动: " + t.name, false);
+                    }
                     doLoad();
                 });
             } catch (Exception ex) {

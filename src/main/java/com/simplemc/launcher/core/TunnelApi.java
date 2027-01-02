@@ -304,7 +304,9 @@ public final class TunnelApi {
                     Node x = new Node();
                     x.id = text(n, "nodeId", "id");
                     x.name = text(n, "name");
-                    x.comment = text(n, "hostname", "comments");
+                    x.comment = text(n, "comments", "description");
+                    x.host = text(n, "hostname", "host", "nodeHost", "ip");
+                    x.port = number(n, "port");
                     out.add(x);
                 }
             }
@@ -316,6 +318,8 @@ public final class TunnelApi {
                     x.id = text(n, "id", "node_id", "nodeId");
                     x.name = text(n, "name", "node_name", "nodeName");
                     x.comment = text(n, "remarks", "description");
+                    x.host = text(n, "host", "hostname", "nodeHost", "ip");
+                    x.port = number(n, "port");
                     out.add(x);
                 }
             }

@@ -52,6 +52,7 @@ public final class MainWindow {
     private javafx.scene.Node stopFab;
     private Runnable gameStopAction;
     private StackPane floatingLayer;
+    private Button maxButton;
     private Label fabBadge;
     private DownloadTaskPanel taskPanel;
     private javafx.scene.Node taskPanelOverlay;
@@ -355,19 +356,32 @@ public final class MainWindow {
             // 原生红黄绿点浮在品牌栏左侧，这里留出空间，不再自绘
             bar.setPadding(new Insets(0, 0, 0, 78));
         } else {
-            Button min = new Button("—");
+            // Windows / Linux：用矢量图标画窗口按钮，各系统都能正常显示（macOS 用原生红绿灯）
+            Button min = new Button();
             min.getStyleClass().addAll("win-btn");
+            min.setGraphic(UiIcons.icon("minimize", 12, "#ffffff"));
+            min.setTooltip(new javafx.scene.control.Tooltip("最小化"));
+            min.setFocusTraversable(false);
             min.setOnAction(e -> stage.setIconified(true));
 
-            Button max = new Button("□");
+            Button max = new Button();
             max.getStyleClass().addAll("win-btn");
+            max.setFocusTraversable(false);
+            maxButton = max;
             max.setOnAction(e -> stage.setMaximized(!stage.isMaximized()));
 
-            Button close = new Button("×");
+            Button close = new Button();
             close.getStyleClass().addAll("win-btn", "win-btn-close");
+            close.setGraphic(UiIcons.icon("close", 12, "#ffffff"));
+            close.setTooltip(new javafx.scene.control.Tooltip("关闭"));
+            close.setFocusTraversable(false);
             close.setOnAction(e -> closeApp());
 
             bar.getChildren().addAll(min, max, close);
+
+            // 最大化（包括双击标题栏、系统 Win+↑ / 还原）时同步切换最大化/还原图标
+            stage.maximizedProperty().addListener((o, was, now) -> updateMaxButton(now));
+            updateMaxButton(stage.isMaximized());
 
             // 自己拖动窗口
             bar.setOnMousePressed(e -> {
@@ -407,6 +421,14 @@ public final class MainWindow {
         }
 
         return bar;
+    }
+
+    /** 根据窗口最大化状态切换最大化按钮的图标和提示文字 */
+    private void updateMaxButton(boolean maximized) {
+        if (maxButton == null) return;
+        maxButton.setGraphic(UiIcons.icon(maximized ? "restore" : "maximize", 12, "#ffffff"));
+        maxButton.setTooltip(new javafx.scene.control.Tooltip(maximized ? "向下还原" : "最大化"));
+        maxButton.setAccessibleText(maximized ? "还原" : "最大化");
     }
 
     /**
