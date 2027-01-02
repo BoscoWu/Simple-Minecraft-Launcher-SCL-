@@ -345,6 +345,10 @@ public final class UpdateManager {
 
         new ProcessBuilder("cmd", "/c", bat.toAbsolutePath().toString())
                 .directory(Constants.APP_DIR.toFile())
+                .redirectInput(java.lang.ProcessBuilder.Redirect.from(
+                        new java.io.File("NUL")))
+                .redirectErrorStream(true)
+                .redirectOutput(java.lang.ProcessBuilder.Redirect.DISCARD)
                 .start();
     }
 
@@ -392,7 +396,12 @@ public final class UpdateManager {
         Files.writeString(scriptFile, script, java.nio.charset.StandardCharsets.UTF_8);
         scriptFile.toFile().setExecutable(true, false);
         Log.info("已生成 macOS 更新脚本: " + scriptFile);
-        new ProcessBuilder("/bin/bash", scriptFile.toAbsolutePath().toString()).start();
+        Path log = updateDir().resolve("update-macos.log");
+        new ProcessBuilder("/bin/bash", scriptFile.toAbsolutePath().toString())
+                .redirectInput(java.lang.ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
+                .redirectErrorStream(true)
+                .redirectOutput(java.lang.ProcessBuilder.Redirect.appendTo(log.toFile()))
+                .start();
     }
 
     /** 生成 macOS 更新脚本（抽出来便于测试） */
@@ -436,61 +445,95 @@ public final class UpdateManager {
         String debPath = newFile.toAbsolutePath().toString();
         String exePath = current == null ? "" : current.toAbsolutePath().toString();
 
-        String script = linuxUpdateScript(pid, debPath, exePath);
+        // 独立的重新启动脚本：兼容 jpackage.app-path 为空、集合无 setsid 等情况
+        Path relaunchFile = updateDir().resolve("relaunch-launcher.sh");
+        Files.writeString(relaunchFile, linuxRelaunchScript(exePath),
+                java.nio.charset.StandardCharsets.UTF_8);
+        relaunchFile.toFile().setExecutable(true, false);
+
+        String script = linuxUpdateScript(pid, debPath, relaunchFile.toAbsolutePath().toString());
 
         Path scriptFile = updateDir().resolve("update-linux.sh");
         Files.writeString(scriptFile, script, java.nio.charset.StandardCharsets.UTF_8);
         scriptFile.toFile().setExecutable(true, false);
-        Log.info("已生成 Linux 更新脚本: " + scriptFile);
-        new ProcessBuilder("/bin/bash", scriptFile.toAbsolutePath().toString()).start();
+        Path log = updateDir().resolve("update-linux.log");
+        Log.info("已生成 Linux 更新脚本: " + scriptFile + "，日志: " + log);
+        // 必须重定向标准流：之前用 Java 默认管道，Java 退出后脚本/pkexec 写 stdout
+        // 会收到 SIGPIPE/断管，可能在 dpkg 安装完之前就被杀掉，导致不自动重启。
+        new ProcessBuilder("/bin/bash", scriptFile.toAbsolutePath().toString())
+                .redirectInput(java.lang.ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
+                .redirectErrorStream(true)
+                .redirectOutput(java.lang.ProcessBuilder.Redirect.appendTo(log.toFile()))
+                .start();
+    }
+
+    /** 生成 Linux 重新启动脚本：等待安装完成后把新启动器脱离当前会话启动 */
+    static String linuxRelaunchScript(String exePath) {
+        String q = shQuote(exePath == null ? "" : exePath);
+        return "#!/bin/bash\n"
+                + "EXE=" + q + "\n"
+                + "if [ -z \"$EXE\" ] || [ ! -x \"$EXE\" ]; then\n"
+                + "  for c in /opt/simplemclauncher/bin/SimpleMCLauncher /usr/bin/SimpleMCLauncher /usr/local/bin/SimpleMCLauncher /usr/bin/simplemclauncher; do\n"
+                + "    if [ -x \"$c\" ]; then EXE=\"$c\"; break; fi\n"
+                + "  done\n"
+                + "fi\n"
+                + "if [ -n \"$EXE\" ] && [ -x \"$EXE\" ]; then\n"
+                + "  echo \"[update] relaunching: $EXE\"\n"
+                + "  if command -v setsid >/dev/null 2>&1; then\n"
+                + "    setsid \"$EXE\" >/dev/null 2>&1 </dev/null &\n"
+                + "  else\n"
+                + "    nohup \"$EXE\" >/dev/null 2>&1 </dev/null &\n"
+                + "  fi\n"
+                + "  sleep 1\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "echo \"[update] launcher executable not found: $EXE\"\n"
+                + "exit 1\n";
     }
 
     /** 生成 Linux 更新脚本（抽出来便于测试） */
-    static String linuxUpdateScript(long pid, String debPath, String exePath) {
-        String relaunch = (exePath == null || exePath.isBlank())
-                ? "true"
-                : "nohup " + shQuote(exePath) + " >/dev/null 2>&1 &";
-        String script = "#!/bin/bash\n"
+    static String linuxUpdateScript(long pid, String debPath, String relaunchPath) {
+        return "#!/bin/bash\n"
                 + "PID=" + pid + "\n"
                 + "DEB=" + shQuote(debPath) + "\n"
-                + "EXE=" + shQuote(exePath == null ? "" : exePath) + "\n"
+                + "RELAUNCH=" + shQuote(relaunchPath) + "\n"
                 + "relaunch() {\n"
-                + "  if [ -n \"$EXE\" ] && [ -x \"$EXE\" ]; then\n"
-                + "    nohup \"$EXE\" >/dev/null 2>&1 &\n"
-                + "  fi\n"
+                + "  bash \"$RELAUNCH\" >/dev/null 2>&1\n"
                 + "}\n"
+                + "echo \"[update] waiting for launcher PID $PID\"\n"
                 + "while kill -0 \"$PID\" 2>/dev/null; do sleep 0.5; done\n"
-                // 1) pkexec：桌面环境下会弹图形授权框
+                + "echo \"[update] installing $DEB\"\n"
+                + "INSTALL_SH='dpkg -i \"$1\"; rc=$?; if [ $rc -ne 0 ]; then apt-get install -f -y >/dev/null 2>&1 || true; dpkg -i \"$1\"; rc=$?; fi; exit $rc'\n"
                 + "if command -v pkexec >/dev/null 2>&1; then\n"
-                + "  if pkexec dpkg -i \"$DEB\"; then\n"
-                + "    pkexec apt-get install -f -y >/dev/null 2>&1 || true\n"
+                + "  if pkexec /bin/sh -c \"$INSTALL_SH\" sh \"$DEB\"; then\n"
+                + "    echo \"[update] installed via pkexec\"\n"
                 + "    relaunch\n"
                 + "    exit 0\n"
                 + "  fi\n"
+                + "  echo \"[update] pkexec install failed or cancelled\"\n"
                 + "fi\n"
-                // 2) 免密 sudo（服务器 / 已配置 sudoers 的情况）
                 + "if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then\n"
-                + "  if sudo -n dpkg -i \"$DEB\"; then\n"
-                + "    sudo -n apt-get install -f -y >/dev/null 2>&1 || true\n"
+                + "  if sudo -n /bin/sh -c \"$INSTALL_SH\" sh \"$DEB\"; then\n"
+                + "    echo \"[update] installed via sudo -n\"\n"
                 + "    relaunch\n"
                 + "    exit 0\n"
                 + "  fi\n"
+                + "  echo \"[update] sudo -n install failed\"\n"
                 + "fi\n"
-                // 3) 图形终端里 sudo：让用户自己输密码
                 + "for term in x-terminal-emulator gnome-terminal konsole xfce4-terminal; do\n"
                 + "  if command -v \"$term\" >/dev/null 2>&1; then\n"
+                + "    echo \"[update] asking for password in $term\"\n"
                 + "    if [ \"$(basename \"$term\")\" = \"gnome-terminal\" ]; then\n"
-                + "      \"$term\" -- bash -c \"sudo dpkg -i '$DEB'; sudo apt-get install -f -y; " + relaunch + "\"\n"
+                + "      \"$term\" -- bash -c 'sudo dpkg -i \"$1\"; sudo apt-get install -f -y; bash \"$2\"' bash \"$DEB\" \"$RELAUNCH\"\n"
                 + "    else\n"
-                + "      \"$term\" -e bash -c \"sudo dpkg -i '$DEB'; sudo apt-get install -f -y; " + relaunch + "\"\n"
+                + "      \"$term\" -e bash -c 'sudo dpkg -i \"$1\"; sudo apt-get install -f -y; bash \"$2\"' bash \"$DEB\" \"$RELAUNCH\"\n"
                 + "    fi\n"
                 + "    exit 0\n"
                 + "  fi\n"
                 + "done\n"
-                // 4) 最后的兜底（可能失败，但至少给出错误输出）
+                + "echo \"[update] no pkexec/sudo/terminal; trying direct dpkg\"\n"
                 + "dpkg -i \"$DEB\" || true\n"
                 + "relaunch\n";
-        return script;
     }
 
     /**
@@ -515,6 +558,31 @@ public final class UpdateManager {
             if (jp != null && !jp.isBlank()) {
                 Path p = Path.of(jp);
                 if (Files.isRegularFile(p)) return p;
+            }
+
+            // 2.5 Linux（jpackage deb）：从 java.home 推断 app 根目录 /opt/simplemclauncher
+            if (Constants.isLinux()) {
+                try {
+                    Path jh = Path.of(System.getProperty("java.home", ""));
+                    Path lib = jh.getParent();
+                    Path appRoot = lib == null ? null : lib.getParent();
+                    if (appRoot != null) {
+                        for (String n : new String[]{"SimpleMCLauncher", "simplemclauncher"}) {
+                            Path cand = appRoot.resolve("bin").resolve(n);
+                            if (Files.isRegularFile(cand) && Files.isExecutable(cand)) return cand;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                for (String s : new String[]{"/opt/simplemclauncher/bin/SimpleMCLauncher",
+                        "/usr/bin/SimpleMCLauncher", "/usr/local/bin/SimpleMCLauncher",
+                        "/usr/bin/simplemclauncher"}) {
+                    try {
+                        Path cand = Path.of(s);
+                        if (Files.isRegularFile(cand) && Files.isExecutable(cand)) return cand;
+                    } catch (Exception ignored) {
+                    }
+                }
             }
 
             // 3. 在程序目录里找（兼容各种改名）
